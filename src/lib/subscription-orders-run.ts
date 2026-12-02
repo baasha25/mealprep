@@ -5,6 +5,7 @@
 import { currentCycleDeliveries, DEFAULT_TIMEZONE } from "@/lib/cutoff";
 import type { ZoneLike } from "@/lib/zones";
 import { deliveryLockAt } from "@/lib/subscriptions";
+import { mealOnDay, weekdayAbbr } from "@/lib/menu-days";
 import { dueDeliveryDates, autoPickItems, subscriptionOrderTotals, extrasForDelivery, beyondPlanCents, parseNoPick, type NoPickBehaviour, type PickItem } from "@/lib/subscription-orders";
 
 export type MaterializeSummary = { scanned: number; created: number; chefChoice: number; skippedNoPick: number; extrasBilled: number; errors: number };
@@ -71,11 +72,11 @@ export async function materializeSubscriptionOrders(opts: { now?: Date; business
       selections: {
         where: { deliveryDate: { gte: historyFrom } },
         orderBy: { deliveryDate: "asc" },
-        include: { items: { include: { meal: { select: { name: true, active: true } } } } },
+        include: { items: { include: { meal: { select: { name: true, active: true, deliveryDays: true } } } } },
       },
       orders: {
         where: { deliveryDate: { gte: historyFrom } },
-        select: { deliveryDate: true, extrasCount: true, items: { select: { qty: true, mealId: true, optionsSnapshot: true, optionsKey: true, meal: { select: { active: true } } } } },
+        select: { deliveryDate: true, extrasCount: true, items: { select: { qty: true, mealId: true, optionsSnapshot: true, optionsKey: true, meal: { select: { active: true, deliveryDays: true } } } } },
       },
     },
   });
@@ -91,6 +92,7 @@ export async function materializeSubscriptionOrders(opts: { now?: Date; business
     noPick: NoPickBehaviour;
     fulfillment: string;
     goTo: string[] | null; // lazily loaded chef's-choice fallback
+    mealDays: Map<string, string[]>; // day tags of the fallback meals (menus by delivery day)
   };
   const ctxById = new Map<string, Ctx>();
   const ctxFor = async (businessId: string): Promise<Ctx> => {
@@ -109,6 +111,7 @@ export async function materializeSubscriptionOrders(opts: { now?: Date; business
       noPick: parseNoPick(settings?.subNoPick),
       fulfillment: settings?.fulfillment ?? "both",
       goTo: null,
+      mealDays: new Map(),
     };
     ctxById.set(businessId, ctx);
     return ctx;
@@ -116,7 +119,8 @@ export async function materializeSubscriptionOrders(opts: { now?: Date; business
   // Chef's choice fallback: the kitchen's most-ordered active meals (else its first active meals).
   const goToFor = async (businessId: string, ctx: Ctx): Promise<string[]> => {
     if (ctx.goTo) return ctx.goTo;
-    const active = await db.meal.findMany({ where: { businessId, active: true, isAddOn: false }, select: { id: true }, orderBy: { createdAt: "asc" }, take: 40 });
+    const active = await db.meal.findMany({ where: { businessId, active: true, isAddOn: false }, select: { id: true, deliveryDays: true }, orderBy: { createdAt: "asc" }, take: 40 });
+    for (const m of active) ctx.mealDays.set(m.id, m.deliveryDays);
     const activeIds = new Set(active.map((m) => m.id));
     const top = await db.orderItem.groupBy({
       by: ["mealId"],
@@ -164,21 +168,23 @@ export async function materializeSubscriptionOrders(opts: { now?: Date; business
             continue;
           }
           // Their history: everything they received (orders) plus picks not yet
-          // turned into orders, active meals only. Favourites weigh more.
+          // turned into orders, active meals only. Favourites weigh more. Menus
+          // by delivery day: only meals that are on this delivery's day.
+          const day = weekdayAbbr(date, ctx.tz);
           const history: PickItem[] = [];
           for (const o of sub.orders) {
             if (!o.deliveryDate || o.deliveryDate.getTime() >= date.getTime()) continue;
-            for (const i of o.items) if (i.mealId && i.meal?.active !== false) history.push({ mealId: i.mealId, qty: i.qty, optionsSnapshot: i.optionsSnapshot ?? undefined, optionsKey: i.optionsKey });
+            for (const i of o.items) if (i.mealId && i.meal?.active !== false && mealOnDay(i.meal?.deliveryDays, day)) history.push({ mealId: i.mealId, qty: i.qty, optionsSnapshot: i.optionsSnapshot ?? undefined, optionsKey: i.optionsKey });
           }
           const orderedDates = new Set(sub.orders.map((o) => o.deliveryDate?.getTime()));
           for (const sl of sub.selections) {
             if (sl.deliveryDate.getTime() >= date.getTime() || orderedDates.has(sl.deliveryDate.getTime())) continue;
-            for (const i of sl.items) if (i.meal?.active !== false) history.push({ mealId: i.mealId, qty: i.qty, optionsSnapshot: i.optionsSnapshot ?? undefined, optionsKey: i.optionsKey });
+            for (const i of sl.items) if (i.meal?.active !== false && mealOnDay(i.meal?.deliveryDays, day)) history.push({ mealId: i.mealId, qty: i.qty, optionsSnapshot: i.optionsSnapshot ?? undefined, optionsKey: i.optionsKey });
           }
           items = autoPickItems({
             mealsPerWeek: sub.plan.mealsPerWeek,
             history,
-            fallbackMealIds: history.length ? [] : await goToFor(sub.businessId, ctx),
+            fallbackMealIds: history.length ? [] : (await goToFor(sub.businessId, ctx)).filter((id) => mealOnDay(ctx.mealDays.get(id), day)),
           });
           if (!items.length) {
             summary.skippedNoPick++;

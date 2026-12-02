@@ -6,7 +6,7 @@ import { db } from "@/lib/db";
 import { requireBusiness, requireOwner, assertWritable } from "@/lib/auth";
 import { dollarsToCents, formatCents } from "@/lib/money";
 import { appUrl } from "@/lib/app-url";
-import { sendCampaignEmail, sendGiftCard } from "@/lib/email";
+import { sendCampaignEmail, sendGiftCard, unsubscribeUrlFor } from "@/lib/email";
 import {
   CLOUDINARY_ENABLED,
   cloudinaryPublicConfig,
@@ -92,42 +92,42 @@ export async function sendEmailCampaign(input: {
     revalidatePath("/dashboard/marketing");
   }
 
-  let emails: string[] = [];
+  // Customers who unsubscribed from this kitchen's marketing never get a campaign.
+  let people: { id: string; email: string }[] = [];
   if (segment === "subscribers") {
     const subs = await db.subscription.findMany({
-      where: { businessId: business.id, status: "active" },
-      select: { customer: { select: { email: true } } },
+      where: { businessId: business.id, status: "active", customer: { marketingOptOut: false } },
+      select: { customer: { select: { id: true, email: true } } },
     });
-    emails = subs.map((s) => s.customer?.email).filter((e): e is string => Boolean(e));
+    people = subs.map((s) => s.customer).filter((c): c is { id: string; email: string } => Boolean(c?.email));
   } else if (segment === "lapsed") {
     const cutoff = new Date(Date.now() - LAPSED_DAYS * 86_400_000);
     const customers = await db.customer.findMany({
-      where: { businessId: business.id },
-      select: { email: true, orders: { select: { createdAt: true }, orderBy: { createdAt: "desc" }, take: 1 } },
+      where: { businessId: business.id, marketingOptOut: false },
+      select: { id: true, email: true, orders: { select: { createdAt: true }, orderBy: { createdAt: "desc" }, take: 1 } },
     });
-    emails = customers
+    people = customers
       .filter((c) => {
         const last = c.orders[0]?.createdAt;
         return !last || last < cutoff;
       })
-      .map((c) => c.email);
+      .map((c) => ({ id: c.id, email: c.email }));
   } else {
-    const customers = await db.customer.findMany({
-      where: { businessId: business.id },
-      select: { email: true },
+    people = await db.customer.findMany({
+      where: { businessId: business.id, marketingOptOut: false },
+      select: { id: true, email: true },
     });
-    emails = customers.map((c) => c.email);
   }
 
-  const unique = [...new Set(emails.filter(Boolean))].slice(0, MAX_RECIPIENTS);
+  const unique = [...new Map(people.filter((p) => p.email).map((p) => [p.email, p])).values()].slice(0, MAX_RECIPIENTS);
   if (unique.length === 0) return { ok: false, message: "No customers match that segment." };
 
   // Send in small parallel batches to stay well under provider rate limits.
   let sent = 0;
   for (let i = 0; i < unique.length; i += 5) {
     await Promise.all(
-      unique.slice(i, i + 5).map(async (to) => {
-        await sendCampaignEmail({ to, businessId: business.id, businessName: business.name, brandColor: business.brandColor, subject, message, imageUrl });
+      unique.slice(i, i + 5).map(async (p) => {
+        await sendCampaignEmail({ to: p.email, businessId: business.id, businessName: business.name, brandColor: business.brandColor, subject, message, imageUrl, unsubscribeUrl: unsubscribeUrlFor(business.slug, p.id) });
         sent++;
       }),
     );

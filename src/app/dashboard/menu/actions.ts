@@ -1,6 +1,7 @@
 "use server";
 
 import { z } from "zod";
+import { toggleMealDay } from "@/lib/menu-days";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
@@ -416,6 +417,17 @@ export async function toggleMealActive(formData: FormData) {
     where: { id: mealId },
     data: { active: !meal.active },
   });
+  revalidatePath("/dashboard/menu");
+}
+
+/** One-click day tag on the menu page: flip one weekday on a meal (none ticked = every delivery day). */
+export async function toggleMealDeliveryDay(formData: FormData) {
+  const { business } = await requireBusiness();
+  const mealId = String(formData.get("mealId"));
+  const day = String(formData.get("day"));
+  const meal = await db.meal.findFirst({ where: { id: mealId, businessId: business.id }, select: { deliveryDays: true } });
+  if (!meal) return;
+  await db.meal.update({ where: { id: mealId }, data: { deliveryDays: toggleMealDay(meal.deliveryDays, day) } });
   revalidatePath("/dashboard/menu");
 }
 

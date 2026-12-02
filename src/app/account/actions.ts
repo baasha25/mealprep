@@ -1,5 +1,6 @@
 "use server";
 
+import { mealOnDay, weekdayAbbr, describeMealDays } from "@/lib/menu-days";
 import { z } from "zod";
 import { resolveSelections } from "@/lib/meal-options";
 import { revalidatePath } from "next/cache";
@@ -181,6 +182,8 @@ export async function updateSelection(input: {
     where: { id: { in: mealIds }, businessId: customer.businessId, active: true },
     select: {
       id: true,
+      name: true,
+      deliveryDays: true,
       optionGroups: { orderBy: { sortOrder: "asc" }, select: { id: true, name: true, minSelect: true, maxSelect: true, options: { where: { active: true }, orderBy: { sortOrder: "asc" }, select: { id: true, name: true, priceDeltaCents: true, isDefault: true } } } },
     },
   });
@@ -205,6 +208,15 @@ export async function updateSelection(input: {
     const match = allowed.find((d) => d.getTime() === target);
     if (!match) return { ok: false, message: "That delivery date isn't available to edit." };
     deliveryDate = match;
+  }
+
+  // Menus by delivery day: a meal can only be picked for a day whose menu it is on.
+  const tagged = items.map((i) => mealMap.get(i.mealId)).filter((m) => m && m.deliveryDays.length > 0);
+  if (tagged.length) {
+    const st = await db.businessSettings.findUnique({ where: { businessId: customer.businessId }, select: { timezone: true } });
+    const day = weekdayAbbr(deliveryDate, st?.timezone || DEFAULT_TIMEZONE);
+    const off = tagged.find((m) => !mealOnDay(m!.deliveryDays, day));
+    if (off) return { ok: false, message: `${off.name} is only on the ${describeMealDays(off.deliveryDays)} menu.` };
   }
 
   // Replace the selection's items for the upcoming delivery.

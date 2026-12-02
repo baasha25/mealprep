@@ -15,7 +15,8 @@ import { computeOrder, type AppliedCoupon } from "@/lib/pricing";
 import { nounsFor } from "@/lib/nouns";
 import { nextCutoffAt, upcomingDeliveries, DEFAULT_TIMEZONE } from "@/lib/cutoff";
 import { enabledDeliveryDays } from "@/lib/delivery-days";
-import { zoneForPostal, zoneDays, zoneFeeCents, type ZoneLike } from "@/lib/zones";
+import { zoneForPostal, zoneDays, zoneFeeCents, kitchenDaysWithZones, type ZoneLike } from "@/lib/zones";
+import { mealOnDay, weekdayAbbr, describeMealDays } from "@/lib/menu-days";
 import {
   pointsForOrder,
   resolveRedemption,
@@ -214,17 +215,23 @@ export async function placeOrder(input: PlaceOrderInputT): Promise<PlaceOrderRes
   // Zone-based delivery: when the kitchen has zones, the postal code must land in
   // one; that zone's days and fee apply. No zones = kitchen defaults as before.
   let zone: ZoneLike | null = null;
+  const zoneRows = (await db.deliveryZone.findMany({ where: { businessId: business.id, active: true } })).map((z) => ({ ...z, deliveryDays: (z.deliveryDays ?? {}) as Record<string, boolean> }));
   if (data.fulfillment === "delivery") {
-    const zoneRows = await db.deliveryZone.findMany({ where: { businessId: business.id, active: true } });
     if (zoneRows.length) {
-      zone = zoneForPostal(data.customer.postalCode, zoneRows.map((z) => ({ ...z, deliveryDays: (z.deliveryDays ?? {}) as Record<string, boolean> })));
+      zone = zoneForPostal(data.customer.postalCode, zoneRows);
       if (!zone) return { ok: false, message: data.customer.postalCode ? `We don't deliver to ${data.customer.postalCode.toUpperCase()} yet.` : "Enter your postal code so we can find your delivery day." };
     }
   }
-  const pricing = { ...s, deliveryFeeCents: data.fulfillment === "delivery" ? zoneFeeCents(zone, s.deliveryFeeCents) : s.deliveryFeeCents };
-  if (data.fulfillment === "delivery") {
-    const tz = s.timezone || DEFAULT_TIMEZONE;
-    const enabled = enabledDeliveryDays(zoneDays(zone, (s.deliveryDays ?? {}) as Record<string, boolean>));
+  // Pickup never pays the delivery fee.
+  const pricing = { ...s, deliveryFeeCents: data.fulfillment === "delivery" ? zoneFeeCents(zone, s.deliveryFeeCents) : 0 };
+  const tz = s.timezone || DEFAULT_TIMEZONE;
+  // Menus by delivery day: a kitchen that tags meals to weekdays needs a day on
+  // every order, pickup included, so each meal is cooked for the right day.
+  const dayMenuOrder = meals.some((m) => m.deliveryDays.length > 0);
+  const kitchenDayMap = kitchenDaysWithZones((s.deliveryDays ?? {}) as Record<string, boolean>, zoneRows);
+  const datedPickup = data.fulfillment === "pickup" && (dayMenuOrder || Boolean(data.deliveryDate) || data.items.some((i) => i.deliveryDate));
+  if (data.fulfillment === "delivery" || datedPickup) {
+    const enabled = enabledDeliveryDays(data.fulfillment === "delivery" ? zoneDays(zone, kitchenDayMap) : kitchenDayMap);
     const anchor = nextCutoffAt(s.cutoff, tz) ?? new Date();
     const options = upcomingDeliveries(enabled, anchor, tz, 8, "weekly");
     const resolve = (iso?: string): Date | null => {
@@ -240,6 +247,15 @@ export async function placeOrder(input: PlaceOrderInputT): Promise<PlaceOrderRes
     const specified = itemDates.filter((d): d is Date => d != null);
     if (specified.length) {
       deliveryDate = specified.reduce((a, b) => (a.getTime() <= b.getTime() ? a : b));
+    }
+  }
+  // Each meal must go out on a day whose menu it is on.
+  for (let i = 0; i < data.items.length; i++) {
+    const meal = mealById.get(data.items[i].mealId);
+    if (!meal || meal.deliveryDays.length === 0) continue;
+    const when = itemDates[i] ?? deliveryDate;
+    if (!when || !mealOnDay(meal.deliveryDays, weekdayAbbr(when, tz))) {
+      return { ok: false, message: `${meal.name} is only on the ${describeMealDays(meal.deliveryDays)} menu. Choose it from that day's menu.` };
     }
   }
 

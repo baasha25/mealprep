@@ -4,6 +4,7 @@ import { UtensilsCrossed } from "lucide-react";
 import { toVertical, VERTICAL_META } from "@/lib/verticals";
 import { getKitchenCustomer } from "@/lib/customer-auth";
 import { weekStartFor, addWeeks, weekLabel, mealsForWeek, isCustomWeek } from "@/lib/menu-week";
+import { sanitizeMealDays, hasDayMenus, weekdayAbbr } from "@/lib/menu-days";
 import { PushPrompt } from "@/components/push-prompt";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
@@ -128,6 +129,7 @@ export default async function StorePage({
     swatch: m.swatch,
     imageUrl: cldImage(m.imageUrl, { w: 700, h: 400 }),
     isAddOn: m.isAddOn,
+    days: sanitizeMealDays(m.deliveryDays),
     upsellPrompt: m.upsellPrompt,
     allergens: m.allergens,
     calories: m.calories,
@@ -186,6 +188,7 @@ export default async function StorePage({
   const deliveryDateOptions = upcomingDeliveries(enabledDays, deliveryAnchor, tz, 8, "weekly").map((d) => ({
     value: d.toISOString(),
     label: formatDeliveryLabel(d, tz),
+    day: weekdayAbbr(d, tz),
   }));
 
   // Delivery zones: each gets its own upcoming dates (its days) and fee.
@@ -197,7 +200,7 @@ export default async function StorePage({
       postalPrefixes: z.postalPrefixes,
       deliveryDays: (z.deliveryDays ?? {}) as Record<string, boolean>,
       deliveryFeeCents: z.deliveryFeeCents,
-      dateOptions: upcomingDeliveries(zDays, deliveryAnchor, tz, 8, "weekly").map((d) => ({ value: d.toISOString(), label: formatDeliveryLabel(d, tz) })),
+      dateOptions: upcomingDeliveries(zDays, deliveryAnchor, tz, 8, "weekly").map((d) => ({ value: d.toISOString(), label: formatDeliveryLabel(d, tz), day: weekdayAbbr(d, tz) })),
       daysLabel: describeDeliveryDays(zDays),
       singleDay: zDays.length === 1,
     };
@@ -235,6 +238,23 @@ export default async function StorePage({
   const thisWeek = menuWeeks.find((w) => w.weekStart.getTime() === thisWeekStart.getTime()) ?? null;
   const nextWeek = menuWeeks.find((w) => w.weekStart.getTime() === nextWeekStart.getTime()) ?? null;
   const weekMeals = mealsForWeek(storeMeals, thisWeek);
+  // Menus by delivery day: when any meal is tagged to a weekday, the storefront
+  // shows one menu per delivery day. Each day's menu also follows the weekly
+  // schedule of the week that date falls in (a Sunday and the Wednesday after it
+  // can sit in two different schedule weeks).
+  const dayMenus = hasDayMenus(meals);
+  const menuByDate: Record<string, string[]> = {};
+  if (dayMenus) {
+    const allDates = [...deliveryDateOptions, ...zones.flatMap((z) => z.dateOptions)].map((o) => o.value);
+    const weekOf = new Map(allDates.map((v) => [v, weekStartFor(new Date(v), tz)]));
+    const starts = [...new Map([...weekOf.values()].map((d) => [d.getTime(), d])).values()];
+    const rows = starts.length ? await db.menuWeek.findMany({ where: { businessId: business.id, weekStart: { in: starts } }, select: { weekStart: true, mealIds: true } }) : [];
+    const custom = new Map(rows.filter((w) => isCustomWeek(w, storeMeals.length)).map((w) => [w.weekStart.getTime(), w.mealIds]));
+    for (const [v, ws] of weekOf) {
+      const ids = custom.get(ws.getTime());
+      if (ids) menuByDate[v] = ids;
+    }
+  }
   const menuNote = thisWeek?.note ?? null;
   const thisWeekLabel = isCustomWeek(thisWeek, storeMeals.length) ? weekLabel(thisWeekStart, tz) : null;
   const nextWeekNames = nextWeek && isCustomWeek(nextWeek, storeMeals.length) ? storeMeals.filter((m) => nextWeek.mealIds.includes(m.id)).map((m) => m.name) : [];
@@ -242,6 +262,8 @@ export default async function StorePage({
   const etransfer = etransferOffer(s);
   const settings: StoreSettings = {
     nouns,
+    dayMenus,
+    menuByDate,
     // The address itself is only shown after an order is placed.
     etransfer: etransfer ? { holdHours: etransfer.holdHours } : null,
     smsAvailable: Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_FROM) && s.notifyCutoffSms,
@@ -336,7 +358,7 @@ export default async function StorePage({
           />
         )}
 
-        <Storefront slug={slug} businessName={business.name} meals={weekMeals} settings={settings} initialAdd={add} favoriteIds={favoriteIds} />
+        <Storefront slug={slug} businessName={business.name} meals={dayMenus ? storeMeals : weekMeals} settings={settings} initialAdd={add} favoriteIds={favoriteIds} />
       </main>
       <PushPrompt slug={slug} businessName={business.name} enabled={Boolean(process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY) && s.notifyPush} />
     </div>

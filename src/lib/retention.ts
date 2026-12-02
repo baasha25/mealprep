@@ -9,7 +9,7 @@ export type RetentionSummary = { scannedOrders: number; abandonedSent: number; s
 
 export async function runRetentionEmails(now: Date = new Date()): Promise<RetentionSummary> {
   const { db } = await import("@/lib/db");
-  const { sendAbandonedCheckout, sendWinBack, sendReviewRequest } = await import("@/lib/email");
+  const { sendAbandonedCheckout, sendWinBack, sendReviewRequest, unsubscribeUrlFor } = await import("@/lib/email");
   const { appUrl } = await import("@/lib/app-url");
   const { revenueStatusWhere } = await import("@/lib/order-status");
   const origin = await appUrl();
@@ -83,7 +83,7 @@ export async function runRetentionEmails(now: Date = new Date()): Promise<Retent
     const [withPlan, sentRows, customers] = await Promise.all([
       db.subscription.findMany({ where: { businessId: biz.id, customerId: { in: ids }, status: { in: ["active", "paused"] } }, select: { customerId: true } }),
       db.sentNotification.findMany({ where: { type: "win_back", targetId: { in: ids } }, orderBy: { createdAt: "desc" }, select: { targetId: true, createdAt: true } }),
-      db.customer.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, email: true } }),
+      db.customer.findMany({ where: { id: { in: ids }, marketingOptOut: false }, select: { id: true, name: true, email: true } }),
     ]);
     const hasPlan = new Set(withPlan.map((s) => s.customerId));
     const lastSent = new Map<string, Date>();
@@ -107,6 +107,7 @@ export async function runRetentionEmails(now: Date = new Date()): Promise<Retent
         storeUrl: `${origin}/store/${biz.slug}`,
         couponCode: biz.settings.winBackCouponCode,
         days,
+        unsubscribeUrl: unsubscribeUrlFor(biz.slug, c.id),
       });
       summary.winBackSent++;
     }

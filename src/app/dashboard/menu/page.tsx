@@ -5,6 +5,9 @@ import { db } from "@/lib/db";
 import { Page, Head } from "@/components/ui";
 import { cldImage } from "@/lib/cloudinary";
 import { MenuLibrary, type MenuMeal } from "./menu-library";
+import { enabledDeliveryDays } from "@/lib/delivery-days";
+import { kitchenDaysWithZones } from "@/lib/zones";
+import { sanitizeMealDays } from "@/lib/menu-days";
 
 export default async function MenuPage() {
   const { business } = await requireBusiness();
@@ -13,6 +16,16 @@ export default async function MenuPage() {
     orderBy: { createdAt: "asc" },
     include: { _count: { select: { ingredients: true, reviews: true } } },
   });
+
+  // The kitchen's delivery days (its own, or its zones' when none are ticked):
+  // with two or more, each meal can be tagged to the days it is cooked for.
+  const [settings, zoneRows] = await Promise.all([
+    db.businessSettings.findUnique({ where: { businessId: business.id }, select: { deliveryDays: true } }),
+    db.deliveryZone.findMany({ where: { businessId: business.id, active: true }, select: { deliveryDays: true } }),
+  ]);
+  const deliveryDays = enabledDeliveryDays(
+    kitchenDaysWithZones((settings?.deliveryDays ?? {}) as Record<string, boolean>, zoneRows.map((z) => ({ deliveryDays: (z.deliveryDays ?? {}) as Record<string, boolean> }))),
+  );
 
   const ratingAgg = await db.mealReview.groupBy({
     by: ["mealId"],
@@ -34,6 +47,7 @@ export default async function MenuPage() {
     reviewCount: m._count.reviews,
     rating: ratingByMeal.get(m.id) ?? 0,
     stepCount: m.methodSteps.length,
+    deliveryDays: sanitizeMealDays(m.deliveryDays),
   }));
 
   return (
@@ -69,7 +83,7 @@ export default async function MenuPage() {
         }
       />
 
-      <MenuLibrary meals={items} />
+      <MenuLibrary meals={items} deliveryDays={deliveryDays} />
     </Page>
   );
 }

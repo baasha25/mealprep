@@ -1,3 +1,4 @@
+import { weekdayAbbr, sanitizeMealDays } from "@/lib/menu-days";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Leaf, Star } from "lucide-react";
@@ -133,6 +134,7 @@ export default async function KitchenAccountPage({
     name: m.name,
     priceCents: m.priceCents,
     diet: m.diet,
+    days: sanitizeMealDays(m.deliveryDays),
     optionGroups: m.optionGroups
       .filter((g) => g.options.length > 0)
       .map((g) => ({ id: g.id, name: g.name, minSelect: g.minSelect, maxSelect: g.maxSelect, options: g.options.map((o) => ({ id: o.id, name: o.name, priceDeltaCents: o.priceDeltaCents, isDefault: o.isDefault })) })),
@@ -212,6 +214,7 @@ export default async function KitchenAccountPage({
           dateISO: d.toISOString(),
           label: dateFmt.format(d),
           fullLabel: formatDeliveryLabel(d, tz),
+          day: weekdayAbbr(d, tz),
           selection: selByDate.get(d.getTime()) ?? [],
         }))
       : [];

@@ -30,7 +30,7 @@ export default async function EtransferPayPage({ params }: { params: Promise<{ s
     select: {
       id: true, status: true, paymentMethod: true, createdAt: true, totalCents: true, giftRedeemedCents: true, fulfillment: true, deliveryDate: true,
       customer: { select: { name: true } },
-      items: { select: { id: true, qty: true, nameSnapshot: true } },
+      items: { select: { id: true, qty: true, nameSnapshot: true, deliveryDate: true } },
     },
   });
   if (!order) notFound();
@@ -43,7 +43,11 @@ export default async function EtransferPayPage({ params }: { params: Promise<{ s
   const code = etransferReference(order.id);
   const deadline = new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }).format(etransferDeadline(order.createdAt, s?.etransferHoldHours));
   const firstName = order.customer?.name?.split(" ")[0] ?? "";
-  const when = order.deliveryDate ? new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "long", month: "long", day: "numeric" }).format(order.deliveryDate) : null;
+  // An order from day menus can go out over more than one day: then each line shows its own.
+  const dayFmt = new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short", month: "short", day: "numeric" });
+  const lineDays = new Set(order.items.map((it) => (it.deliveryDate ?? order.deliveryDate)?.getTime() ?? 0));
+  const split = lineDays.size > 1;
+  const when = !split && order.deliveryDate ? new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "long", month: "long", day: "numeric" }).format(order.deliveryDate) : null;
 
   return (
     <div className="min-h-screen" style={{ background: "var(--paper)", "--pine": business.brandColor ?? "#2f4536" } as React.CSSProperties}>
@@ -106,11 +110,14 @@ export default async function EtransferPayPage({ params }: { params: Promise<{ s
 
         <div className="mt-6 rounded-xl border p-4 text-left" style={{ borderColor: "var(--line)", background: "var(--surface)" }}>
           <div className="text-[11px] font-semibold uppercase tracking-wide mb-2" style={{ color: "var(--muted)" }}>
-            Order #{code}{when ? ` · ${order.fulfillment === "pickup" ? "Pickup" : "Delivery"} ${when}` : ""}
+            Order #{code}{when ? ` · ${order.fulfillment === "pickup" ? "Pickup" : "Delivery"} ${when}` : split ? ` · ${order.fulfillment === "pickup" ? "Pickup" : "Delivery"} over ${lineDays.size} days` : ""}
           </div>
           <ul className="space-y-1">
             {order.items.map((it) => (
-              <li key={it.id} className="text-[13.5px]" style={{ color: "var(--ink)" }}>{it.qty}× {it.nameSnapshot}</li>
+              <li key={it.id} className="text-[13.5px] flex justify-between gap-3" style={{ color: "var(--ink)" }}>
+                <span>{it.qty}× {it.nameSnapshot}</span>
+                {split && (it.deliveryDate ?? order.deliveryDate) && <span className="shrink-0 text-[12px]" style={{ color: "var(--muted)" }}>{dayFmt.format((it.deliveryDate ?? order.deliveryDate)!)}</span>}
+              </li>
             ))}
           </ul>
         </div>

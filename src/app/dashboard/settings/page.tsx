@@ -75,6 +75,8 @@ export default async function SettingsPage() {
     etransferEmail: settings.etransferEmail ?? "",
     etransferNote: settings.etransferNote ?? "",
     etransferHoldHours: settings.etransferHoldHours,
+    notifyNewMenu: settings.notifyNewMenu,
+    newMenuDay: settings.newMenuDay,
     notifyCutoff: settings.notifyCutoff,
     notifyCutoffSms: settings.notifyCutoffSms,
     notifyPush: settings.notifyPush,

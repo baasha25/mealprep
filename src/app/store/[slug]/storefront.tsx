@@ -26,6 +26,7 @@ import { resolveSelections, optionsKeyOf, nameWithOptions } from "@/lib/meal-opt
 import { computeOrder, type PricingSettings } from "@/lib/pricing";
 import { zoneForPostal, postalLooksComplete } from "@/lib/zones";
 import { countNoun, nounsFor, type Nouns } from "@/lib/nouns";
+import { mealOnDay, dayTabs, lineDateFor, describeMealDays } from "@/lib/menu-days";
 import {
   lookupCoupon,
   lookupGiftCard,
@@ -57,6 +58,8 @@ export type StoreMeal = {
   swatch: string;
   imageUrl: string | null;
   isAddOn: boolean;
+  /** Weekdays this meal is offered for ("Sun", "Wed"); empty or missing = every delivery day. */
+  days?: string[];
   upsellPrompt: string | null;
   allergens: string[];
   calories: number;
@@ -73,7 +76,7 @@ export type StoreZone = {
   postalPrefixes: string[];
   deliveryDays: Record<string, boolean>;
   deliveryFeeCents: number | null;
-  dateOptions: { value: string; label: string }[];
+  dateOptions: { value: string; label: string; day?: string }[];
   daysLabel: string;
   singleDay: boolean;
 };
@@ -95,7 +98,11 @@ export type StoreSettings = PricingSettings & {
   pickupLocations: string[];
   // Upcoming delivery dates a one-time order can choose from (kitchen's enabled
   // delivery days, resolved to concrete dates). Empty = no days configured.
-  deliveryDateOptions: { value: string; label: string }[];
+  deliveryDateOptions: { value: string; label: string; day?: string }[];
+  /** Menus by delivery day: some meals are tagged to weekdays, so the menu is shown one day at a time. */
+  dayMenus?: boolean;
+  /** Day menus + weekly schedule: for a date whose week names a custom menu, the meal ids on it. */
+  menuByDate?: Record<string, string[]>;
   deliveryDaysLabel: string; // e.g. "Mondays" or "Mondays & Thursdays"
   singleDeliveryDay: boolean; // kitchen runs exactly one delivery weekday
   // Zone-based delivery (empty = off): postal code → zone → that zone's days + fee.
@@ -201,6 +208,7 @@ export function Storefront({
     if (!r.ok) return setChooser({ ...chooser, error: r.message });
     const key = r.optionsKey ? `${m.id}|${r.optionsKey}` : m.id;
     setCartOpts((o) => ({ ...o, [key]: r.picks.map((p) => p.optionId) }));
+    stampLine(key);
     setCart((c) => ({ ...c, [key]: (c[key] || 0) + 1 }));
     setChooser(null);
   };
@@ -234,8 +242,35 @@ export function Storefront({
   // The picked dates only count if they exist for the active zone; else the soonest.
   const deliveryDate = dateOptions.some((o) => o.value === pickedDate) ? pickedDate : dateOptions[0]?.value ?? "";
   const dayB = dateOptions.some((o) => o.value === pickedDayB && o.value !== deliveryDate) ? pickedDayB : dateOptions.find((o) => o.value !== deliveryDate)?.value ?? "";
-  const pricingSettings: StoreSettings = zone && zone.deliveryFeeCents != null ? { ...settings, deliveryFeeCents: zone.deliveryFeeCents } : settings;
+  // Pickup never pays the delivery fee; a delivery pays its zone's fee when the zone sets one.
+  const pricingSettings: StoreSettings =
+    fulfillment === "pickup"
+      ? { ...settings, deliveryFeeCents: 0 }
+      : zone && zone.deliveryFeeCents != null
+        ? { ...settings, deliveryFeeCents: zone.deliveryFeeCents }
+        : settings;
   const [itemDay, setItemDay] = useState<Record<string, "A" | "B">>({});
+  // Menus by delivery day: one tab per delivery day (the soonest date for each
+  // weekday), and every cart line goes out on the day it was added for.
+  const dayMode = Boolean(settings.dayMenus);
+  const tabs = dayMode ? dayTabs(dateOptions.map((o) => ({ ...o, day: o.day ?? "" }))) : [];
+  const [pickedMenuDay, setMenuDay] = useState<string>("");
+  const menuDay = tabs.find((t) => t.value === pickedMenuDay) ?? tabs[0] ?? null;
+  const [lineDate, setLineDate] = useState<Record<string, string>>({});
+  const onMenu = (m: StoreMeal, t: { value: string; day: string }) => {
+    const week = settings.menuByDate?.[t.value];
+    return mealOnDay(m.days, t.day) && (!week || week.includes(m.id));
+  };
+  /** The date a cart line goes out on in day-menu mode (null = not offered on this customer's days). */
+  const dayOfLine = (key: string): string | null => {
+    const m = mealById.get(key.split("|")[0]);
+    if (!m) return null;
+    const open = tabs.filter((t) => onMenu(m, t));
+    return lineDateFor([], lineDate[key], open);
+  };
+  const stampLine = (key: string) => {
+    if (dayMode && menuDay) setLineDate((d) => (cart[key] ? d : { ...d, [key]: menuDay.value }));
+  };
   const dateOf = (mealId: string) =>
     splitDelivery && itemDay[mealId] === "B" ? dayB : deliveryDate;
   const labelFor = (v: string) =>
@@ -250,7 +285,7 @@ export function Storefront({
   const [pending, startTransition] = useTransition();
 
   const mealById = useMemo(() => new Map(meals.map((m) => [m.id, m])), [meals]);
-  const list = meals.filter((m) => diet === "All" || m.diet === diet);
+  const list = meals.filter((m) => (diet === "All" || m.diet === diet) && (!dayMode || !menuDay || onMenu(m, menuDay)));
 
   // After a ?add= arrival: bring the menu into view and drop the query so a
   // refresh doesn't add the meal again. (The cart itself was seeded above.)
@@ -260,7 +295,10 @@ export function Storefront({
     window.history.replaceState(null, "", window.location.pathname);
   }, [initialAdd]);
 
-  const add = (id: string) => setCart((c) => ({ ...c, [id]: (c[id] || 0) + 1 }));
+  const add = (id: string) => {
+    stampLine(id);
+    setCart((c) => ({ ...c, [id]: (c[id] || 0) + 1 }));
+  };
   const sub = (id: string) =>
     setCart((c) => {
       const n = (c[id] || 0) - 1;
@@ -306,6 +344,12 @@ export function Storefront({
     });
   };
 
+  // Day-menu mode: the cart grouped by the day each line goes out, and any line
+  // that isn't offered on one of this customer's delivery days.
+  const cartKeys = Object.keys(cart);
+  const orderDays = dayMode ? tabs.filter((t) => cartKeys.some((k) => dayOfLine(k) === t.value)) : [];
+  const strandedKeys = dayMode ? cartKeys.filter((k) => dayOfLine(k) === null) : [];
+
   // E-transfer is a one-time-order choice: a recurring order needs a card on file.
   const payingByEtransfer = Boolean(settings.etransfer) && !subscribe && payBy === "etransfer";
   const holdLabel = settings.etransfer ? (settings.etransfer.holdHours % 24 === 0 && settings.etransfer.holdHours >= 48 ? `${settings.etransfer.holdHours / 24} days` : `${settings.etransfer.holdHours} hours`) : "";
@@ -321,8 +365,9 @@ export function Storefront({
           qty,
           upsell: upsellKeys.has(key) || undefined,
           // Per-item delivery date only when splitting; else the order's single date.
-          deliveryDate:
-            fulfillment === "delivery" && splitDelivery && deliveryDate ? dateOf(key) : undefined,
+          deliveryDate: dayMode
+            ? dayOfLine(key) ?? undefined
+            : fulfillment === "delivery" && splitDelivery && deliveryDate ? dateOf(key) : undefined,
         })),
         subscribe,
         couponCode: coupon?.valid ? coupon.code : undefined,
@@ -330,7 +375,7 @@ export function Storefront({
         redeemPoints: applyLoyalty && loyalty?.found ? loyalty.points : 0,
         referralCode: referralInput.trim() || undefined,
         fulfillment,
-        deliveryDate: fulfillment === "delivery" && deliveryDate ? deliveryDate : undefined,
+        deliveryDate: dayMode ? orderDays[0]?.value : fulfillment === "delivery" && deliveryDate ? deliveryDate : undefined,
         payBy: payingByEtransfer ? "etransfer" : "card",
         customer: { ...form, postalCode: form.postal, smsOptIn: smsOptIn && !!form.phone.trim() },
       });
@@ -364,11 +409,13 @@ export function Storefront({
   const subPercent = Math.round(settings.subDiscountBps / 100);
   const canDelivery = settings.fulfillment !== "pickup";
   const canPickup = settings.fulfillment !== "delivery";
-  const formValid = (form.name.trim() && /\S+@\S+\.\S+/.test(form.email)) && !(fulfillment === "delivery" && zonesOn && !zone);
+  const formValid = (form.name.trim() && /\S+@\S+\.\S+/.test(form.email)) && !(fulfillment === "delivery" && zonesOn && !zone) && strandedKeys.length === 0;
 
   if (placed) {
     return (
-      <div className="max-w-md mx-auto text-center py-20 fade">
+      // Bring the confirmation into view: the page above it (plans, intro) is tall,
+      // and the cart the customer was looking at has just been replaced.
+      <div className="max-w-md mx-auto text-center py-20 fade" ref={(el) => { el?.scrollIntoView({ block: "center" }); }}>
         <div
           className="grid place-items-center w-14 h-14 rounded-full mx-auto mb-5"
           style={{ background: "color-mix(in srgb, var(--pine) 14%, transparent)" }}
@@ -506,6 +553,37 @@ export function Storefront({
             </div>
           );
         })()}
+
+        {dayMode && tabs.length > 0 && (
+          <div className="mb-4">
+            <div className="text-[12px] font-medium mb-1.5" style={{ color: "var(--ink)" }}>
+              {tabs.length > 1 ? "Each delivery day has its own menu. Pick a day:" : "Menu for"}
+            </div>
+            <div className="flex flex-wrap gap-2" role="tablist" aria-label="Menu by delivery day">
+              {tabs.map((t) => {
+                const on = menuDay?.value === t.value;
+                const inCartCount = cartKeys.filter((k) => dayOfLine(k) === t.value).reduce((n, k) => n + (cart[k] || 0), 0);
+                return (
+                  <button
+                    key={t.value}
+                    type="button"
+                    role="tab"
+                    aria-selected={on}
+                    onClick={() => setMenuDay(t.value)}
+                    className="px-3.5 py-2 rounded-lg border text-[13px] font-medium transition-colors"
+                    style={{ borderColor: on ? "var(--pine)" : "var(--line)", background: on ? "var(--pine)" : "var(--surface)", color: on ? "#f4f2ec" : "var(--ink)" }}
+                  >
+                    {t.label}
+                    {inCartCount > 0 && <span className="ml-1.5 text-[11px] px-1.5 py-0.5 rounded-full" style={{ background: on ? "rgba(244,242,236,.22)" : "var(--sand)", color: on ? "#f4f2ec" : "var(--muted)" }}>{inCartCount}</span>}
+                  </button>
+                );
+              })}
+            </div>
+            {list.length === 0 && menuDay && (
+              <p className="text-[13px] mt-3" style={{ color: "var(--muted)" }}>Nothing on the menu for {menuDay.label} yet.</p>
+            )}
+          </div>
+        )}
 
         <div id="menu" className="grid sm:grid-cols-2 gap-4 scroll-mt-6">
           {list.map((m) => {
@@ -691,6 +769,15 @@ export function Storefront({
                     <div key={id} className="flex items-center justify-between text-[13px] gap-2">
                       <span className="truncate pr-1 flex-1" style={{ color: "var(--ink)" }}>
                         {q}× {labelOfKey(id)}
+                        {dayMode && (() => {
+                          const d = dayOfLine(id);
+                          const t = tabs.find((x) => x.value === d);
+                          return (
+                            <span className="block text-[11px]" style={{ color: t ? "var(--muted)" : "var(--clay)" }}>
+                              {t ? t.label : `Only on ${describeMealDays(m.days) || "other days"}: not offered for your area`}
+                            </span>
+                          );
+                        })()}
                       </span>
                       <span style={{ color: "var(--muted)" }}>{formatCents(unitPriceOfKey(id) * q)}</span>
                       <button onClick={() => sub(id)} aria-label="Remove one" className="text-[12px] px-1.5 rounded" style={{ color: "var(--muted)", border: "1px solid var(--line)" }}>−</button>
@@ -836,7 +923,7 @@ export function Storefront({
                   <Line l="Points redeemed" v={`−${formatCents(totals.redeemCents)}`} green />
                 )}
                 <Line l="Tax" v={formatCents(totals.taxCents)} />
-                <Line l="Delivery" v={formatCents(totals.deliveryFeeCents)} />
+                {fulfillment === "delivery" && <Line l="Delivery" v={formatCents(totals.deliveryFeeCents)} />}
                 <Line l="Processing" v={formatCents(totals.processingFeeCents)} />
               </div>
               <div className="flex justify-between items-baseline mb-3">
@@ -933,7 +1020,34 @@ export function Storefront({
                 </div>
               )}
 
-              {fulfillment === "delivery" && (!zonesOn || zone) && dateOptions.length > 0 && (
+              {dayMode && orderDays.length > 0 && (fulfillment === "pickup" || !zonesOn || zone) && (
+                <div className="mb-3 rounded-lg border p-3" style={{ borderColor: "var(--line)", background: "var(--paper)" }}>
+                  <div className="text-[12px] font-medium mb-1" style={{ color: "var(--ink)" }}>
+                    {fulfillment === "pickup" ? "Pickup" : "Delivery"} {orderDays.length > 1 ? "days" : "day"}
+                  </div>
+                  {orderDays.map((t) => {
+                    const count = cartKeys.filter((k) => dayOfLine(k) === t.value).reduce((n, k) => n + (cart[k] || 0), 0);
+                    return (
+                      <div key={t.value} className="flex justify-between text-[12.5px]" style={{ color: "var(--ink-soft)" }}>
+                        <span>{t.label}</span>
+                        <span style={{ color: "var(--muted)" }}>{countNoun(count, N)}</span>
+                      </div>
+                    );
+                  })}
+                  {orderDays.length > 1 && (
+                    <p className="text-[11.5px] mt-1.5" style={{ color: "var(--muted)" }}>
+                      One order, {orderDays.length} {fulfillment === "pickup" ? "pickups" : "deliveries"}: each {N.one} comes on the day whose menu you chose it from.
+                    </p>
+                  )}
+                </div>
+              )}
+              {dayMode && strandedKeys.length > 0 && (
+                <p className="text-[12px] mb-3" style={{ color: "var(--clay)" }}>
+                  {strandedKeys.length === 1 ? "One item" : `${strandedKeys.length} items`} in your order {strandedKeys.length === 1 ? "isn't" : "aren't"} offered on your delivery days. Remove {strandedKeys.length === 1 ? "it" : "them"} to continue.
+                </p>
+              )}
+
+              {!dayMode && fulfillment === "delivery" && (!zonesOn || zone) && dateOptions.length > 0 && (
                 <div className="mb-3">
                   <label className="text-[12px] font-medium block mb-1.5" style={{ color: "var(--ink)" }}>
                     Delivery day

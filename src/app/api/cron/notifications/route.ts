@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { runDailyNotifications } from "@/lib/notifications";
 import { runCateringReminders } from "@/lib/catering-reminders";
+import { runWeeklyMenuEmails } from "@/lib/weekly-menu";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -21,7 +22,9 @@ async function handle(req: NextRequest) {
     const summary = await runDailyNotifications();
     // Catering balances and invoices due (deposit reminders, overdue invoices).
     const catering = await runCateringReminders().catch((e) => { console.error("[cron:catering-reminders]", e); return null; });
-    return NextResponse.json({ ok: true, ...summary, catering });
+    // "This week's menu" to each kitchen's customers, on the weekday the kitchen chose.
+    const weeklyMenu = await runWeeklyMenuEmails().catch((e) => { console.error("[cron:weekly-menu]", e); return null; });
+    return NextResponse.json({ ok: true, ...summary, catering, weeklyMenu });
   } catch (err) {
     console.error("[cron:notifications]", err);
     return NextResponse.json({ ok: false, error: "run failed" }, { status: 500 });

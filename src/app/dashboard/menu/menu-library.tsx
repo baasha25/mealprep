@@ -14,7 +14,8 @@ import {
   Search,
 } from "lucide-react";
 import { formatCents } from "@/lib/money";
-import { toggleMealActive, deleteMeal } from "./actions";
+import { toggleMealActive, deleteMeal, toggleMealDeliveryDay } from "./actions";
+import { dayFullName } from "@/lib/delivery-days";
 
 export type MenuMeal = {
   id: string;
@@ -29,6 +30,8 @@ export type MenuMeal = {
   reviewCount: number;
   rating: number;
   stepCount: number;
+  /** Weekdays this meal is offered for; empty = every delivery day. */
+  deliveryDays: string[];
 };
 
 type Tab = "on" | "retired" | "all";
@@ -38,7 +41,9 @@ type Tab = "on" | "retired" | "all";
  * (Hide) keeps its ingredients, method and costs intact, so it can be brought
  * back later. Tabs + search make a large library easy to work through.
  */
-export function MenuLibrary({ meals }: { meals: MenuMeal[] }) {
+export function MenuLibrary({ meals, deliveryDays = [] }: { meals: MenuMeal[]; deliveryDays?: string[] }) {
+  // Day tags only make sense with two or more delivery days (plus any day a meal is already tagged for).
+  const dayChoices = deliveryDays.length >= 2 ? deliveryDays : [];
   const [tab, setTab] = useState<Tab>("on");
   const [q, setQ] = useState("");
 
@@ -192,6 +197,36 @@ export function MenuLibrary({ meals }: { meals: MenuMeal[] }) {
                     {m.ingredientCount === 1 ? "" : "s"}
                   </span>
                 </div>
+
+                {dayChoices.length > 0 && (
+                  <div className="flex items-center gap-1.5 flex-wrap mb-3" title="Which delivery days this meal is on. None ticked = every delivery day.">
+                    <span className="text-[11px]" style={{ color: "var(--muted)" }}>
+                      {m.deliveryDays.length ? "Only on" : "Every day"}
+                    </span>
+                    {dayChoices.map((d) => {
+                      const on = m.deliveryDays.includes(d);
+                      return (
+                        <form key={d} action={toggleMealDeliveryDay}>
+                          <input type="hidden" name="mealId" value={m.id} />
+                          <input type="hidden" name="day" value={d} />
+                          <button
+                            type="submit"
+                            aria-pressed={on}
+                            aria-label={`${on ? "Remove" : "Offer"} ${m.name} ${on ? "from" : "on"} ${dayFullName(d)}`}
+                            className="text-[11px] font-medium px-2 py-0.5 rounded-full border"
+                            style={{
+                              borderColor: on ? "var(--pine)" : "var(--line)",
+                              background: on ? "var(--pine)" : "transparent",
+                              color: on ? "#f4f2ec" : "var(--muted)",
+                            }}
+                          >
+                            {d}
+                          </button>
+                        </form>
+                      );
+                    })}
+                  </div>
+                )}
 
                 <div
                   className="flex items-center gap-1.5 mt-auto pt-2 border-t"

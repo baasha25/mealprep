@@ -42,6 +42,8 @@ export type SettingsInitial = {
   etransferEmail: string;
   etransferNote: string;
   etransferHoldHours: number;
+  notifyNewMenu: boolean;
+  newMenuDay: string;
   notifyCutoff: boolean;
   notifyCutoffSms: boolean;
   notifyPush: boolean;
@@ -671,6 +673,22 @@ export function SettingsForm({ initial }: { initial: SettingsInitial }) {
           <span>
             <span className="text-[13px] block" style={{ color: "var(--ink)" }}>Cut-off reminder</span>
             <span className="text-[12px]" style={{ color: "var(--muted)" }}>“Edit your box before cut-off” — sent ~1 day before changes lock.</span>
+          </span>
+        </label>
+        <label className="flex items-start gap-2 cursor-pointer select-none">
+          <input type="checkbox" name="notifyNewMenu" defaultChecked={initial.notifyNewMenu} className="mt-0.5" />
+          <span>
+            <span className="text-[13px] block" style={{ color: "var(--ink)" }}>
+              Weekly menu email, every{" "}
+              <select name="newMenuDay" defaultValue={initial.newMenuDay} className="px-1.5 py-0.5 rounded border text-[12.5px] outline-none" style={inputStyle} aria-label="Day the weekly menu email goes out">
+                {DAYS.map((d) => (
+                  <option key={d} value={d}>{d}</option>
+                ))}
+              </select>
+            </span>
+            <span className="text-[12px]" style={{ color: "var(--muted)" }}>
+              “This week&apos;s menu is up” — sent that morning to customers who ordered in the last two years or have a plan. It lists the coming menu (one section per delivery day if you tag meals to days), your note from the Weekly schedule, and a link to order. Every copy has an Unsubscribe link.
+            </span>
           </span>
         </label>
         <label className="flex items-start gap-2 cursor-pointer select-none">

@@ -317,6 +317,10 @@ model BusinessSettings {
   etransferEmail     String? // where customers send the e-transfer
   etransferNote      String? // optional line shown with it, e.g. "Auto-deposit is on, no password needed"
   etransferHoldHours Int     @default(48) // an unpaid e-transfer order cancels itself after this long
+  // "This week's menu" email: sent to customers who haven't unsubscribed, once a
+  // week on the chosen weekday (the daily notifications run).
+  notifyNewMenu     Boolean @default(false)
+  newMenuDay        String  @default("Tue") // Mon…Sun
   notifyDeliveryDay Boolean @default(true) // "your meals arrive today" email
   // Retention emails (cron: /api/cron/retention)
   notifyAbandoned   Boolean @default(true)  // "finish your order" nudge 2–48h after an unpaid checkout
@@ -431,6 +435,9 @@ model Customer {
   referredById     String? // the customer who referred them (if any)
   smsOptIn         Boolean  @default(false) // consented to cut-off / delivery texts (needs phone)
   favoriteMealIds  String[] @default([]) // hearts on the storefront; feeds "reorder" and auto-pick
+  // Unsubscribed from this kitchen's marketing email (campaigns, win-back, the
+  // weekly menu). Receipts and order/plan reminders still go out.
+  marketingOptOut  Boolean  @default(false)
   createdAt        DateTime @default(now())
 
   addresses     Address[]
@@ -487,6 +494,11 @@ model Meal {
   // qty is the headcount and the recipe scales to it for purchasing.
   perGuest      Boolean @default(false)
   upsellPrompt  String? // optional one-liner shown with the add-on, e.g. "Pairs with any bowl"
+  // Menus by delivery day: the weekdays this meal is offered for ("Sun", "Wed"…).
+  // Empty = every delivery day. A kitchen that cooks a different menu for each
+  // delivery day tags its meals; the storefront and subscriber picker then show
+  // each day's menu on its own.
+  deliveryDays  String[] @default([])
   // Recipe yield (food-cost lever #3): servings the recipe is costed for vs. what
   // the kitchen actually gets. If actual < expected, real per-plate cost is higher.
   expectedServings Int? // recipe yield the plate cost assumes

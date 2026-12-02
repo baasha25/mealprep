@@ -41,6 +41,7 @@ function layout(opts: {
   heading: string;
   subheading?: string;
   bodyHtml: string;
+  unsubscribeUrl?: string;
 }): string {
   const pine = opts.brandColor || "#2f4536";
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(opts.businessName)}</title></head><body style="margin:0;background:#f4f2ec;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">
@@ -55,7 +56,8 @@ function layout(opts: {
           ${opts.bodyHtml}
         </div>
       </div>
-      <p style="text-align:center;color:#b3b0a6;font-size:11px;margin-top:16px;">Powered by PrepFlow</p>
+      ${opts.unsubscribeUrl ? `<p style="text-align:center;color:#8a887f;font-size:11.5px;margin-top:16px;">You're getting this because you ordered from ${escapeHtml(opts.businessName)}. <a href="${opts.unsubscribeUrl}" style="color:#8a887f;text-decoration:underline;">Unsubscribe</a></p>` : ""}
+      <p style="text-align:center;color:#b3b0a6;font-size:11px;margin-top:${opts.unsubscribeUrl ? "6" : "16"}px;">Powered by PrepFlow</p>
     </div>
   </body></html>`;
 }
@@ -71,6 +73,8 @@ async function send(opts: {
   heading: string;
   subheading?: string;
   bodyHtml: string;
+  /** Marketing mail only: shows an Unsubscribe link in the footer and sets List-Unsubscribe. */
+  unsubscribeUrl?: string;
 }): Promise<void> {
   try {
     if (!opts.to || (Array.isArray(opts.to) && opts.to.length === 0)) return;
@@ -103,7 +107,7 @@ async function send(opts: {
       return;
     }
     const sender = await resolveSender(opts.businessId);
-    await resend.emails.send({ from: sender.from, to: opts.to, subject: opts.subject, html, ...(sender.replyTo ? { replyTo: sender.replyTo } : {}) });
+    await resend.emails.send({ from: sender.from, to: opts.to, subject: opts.subject, html, ...(sender.replyTo ? { replyTo: sender.replyTo } : {}), ...(opts.unsubscribeUrl ? { headers: { "List-Unsubscribe": `<${opts.unsubscribeUrl}>` } } : {}) });
   } catch (err) {
     console.error(`[email] send failed ("${opts.subject}"):`, err);
   }
@@ -570,9 +574,11 @@ export async function sendWinBack(opts: {
   storeUrl: string;
   couponCode?: string | null;
   days: number;
+  unsubscribeUrl?: string;
 }): Promise<void> {
   const first = opts.customerName.split(" ")[0] || "there";
   await send({
+    unsubscribeUrl: opts.unsubscribeUrl,
     to: opts.to,
     businessId: opts.businessId,
     subject: `We've missed you, ${first} — this week's menu is up`,
@@ -825,6 +831,7 @@ export async function sendCampaignEmail(opts: {
   subject: string;
   message: string;
   imageUrl?: string;
+  unsubscribeUrl?: string;
 }): Promise<void> {
   // Optional banner image at the top (Cloudinary-optimized).
   const img = cldImage(opts.imageUrl, { w: 1000 });
@@ -848,6 +855,55 @@ export async function sendCampaignEmail(opts: {
     brandColor: opts.brandColor,
     heading: escapeHtml(opts.subject),
     bodyHtml,
+    unsubscribeUrl: opts.unsubscribeUrl,
+  });
+}
+
+/** Where a customer stops (or restarts) a kitchen's marketing email. */
+export function unsubscribeUrlFor(slug: string | null | undefined, customerId: string): string | undefined {
+  return slug ? `${APP_URL}/store/${slug}/unsubscribe/${customerId}` : undefined;
+}
+
+/**
+ * "This week's menu" — the weekly automatic email. One section per delivery day
+ * when the kitchen runs day menus, the kitchen's note for the week, and a
+ * button to the storefront.
+ */
+export async function sendWeeklyMenu(opts: {
+  to: string;
+  customerName: string;
+  businessId: string;
+  businessName: string;
+  brandColor?: string;
+  storeUrl: string;
+  note?: string | null;
+  sections: { title: string | null; meals: { name: string; priceCents: number; description?: string | null }[] }[];
+  unsubscribeUrl?: string;
+}): Promise<void> {
+  const first = opts.customerName.split(" ")[0] || "there";
+  const section = (sec: (typeof opts.sections)[number]) => `
+    ${sec.title ? `<p style="margin:18px 0 6px;color:${SOFT};font-size:11.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;">${escapeHtml(sec.title)}</p>` : ""}
+    <table style="width:100%;border-collapse:collapse;border-top:1px solid ${LINE};">
+      ${sec.meals
+        .map(
+          (m) => `<tr>
+        <td style="padding:9px 0;border-bottom:1px solid ${LINE};color:${INK};font-size:14px;">${escapeHtml(m.name)}${m.description ? `<div style="color:${SOFT};font-size:12.5px;margin-top:2px;">${escapeHtml(m.description)}</div>` : ""}</td>
+        <td style="padding:9px 0;border-bottom:1px solid ${LINE};color:${SOFT};font-size:13.5px;text-align:right;vertical-align:top;white-space:nowrap;">${formatCents(m.priceCents)}</td>
+      </tr>`,
+        )
+        .join("")}
+    </table>`;
+  await send({
+    to: opts.to,
+    businessId: opts.businessId,
+    subject: `This week's menu from ${opts.businessName}`,
+    businessName: opts.businessName,
+    brandColor: opts.brandColor,
+    heading: `This week's menu is up, ${escapeHtml(first)}`,
+    subheading: opts.note ? escapeHtml(opts.note) : `Here's what ${escapeHtml(opts.businessName)} is cooking.`,
+    bodyHtml: `${opts.sections.map(section).join("")}
+      <a href="${opts.storeUrl}" style="display:inline-block;margin-top:22px;background:${opts.brandColor || "#2f4536"};color:#f4f2ec;text-decoration:none;font-size:14px;font-weight:500;padding:10px 18px;border-radius:8px;">Order now</a>`,
+    unsubscribeUrl: opts.unsubscribeUrl,
   });
 }
 

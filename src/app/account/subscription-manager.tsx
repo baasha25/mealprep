@@ -1,5 +1,6 @@
 "use client";
 
+import { mealOnDay } from "@/lib/menu-days";
 import { useEffect, useState, useTransition } from "react";
 import {
   Repeat,
@@ -29,7 +30,7 @@ import {
 
 export type ManagerOption = { id: string; name: string; priceDeltaCents: number; isDefault: boolean };
 export type ManagerOptionGroup = { id: string; name: string; minSelect: number; maxSelect: number; options: ManagerOption[] };
-export type ManagerMeal = { id: string; name: string; priceCents: number; diet: string | null; optionGroups?: ManagerOptionGroup[] };
+export type ManagerMeal = { id: string; name: string; priceCents: number; diet: string | null; optionGroups?: ManagerOptionGroup[]; /** Weekdays it is offered for; empty = every delivery day. */ days?: string[] };
 /** One picked line: a meal, how many, and (build-your-own) which options. */
 export type SlotItem = { mealId: string; qty: number; optionIds: string[] };
 
@@ -38,6 +39,8 @@ export type DeliverySlot = {
   dateISO: string;
   label: string; // "Mon, Aug 31"
   fullLabel: string; // "Monday, Aug 31"
+  /** Weekday of this delivery ("Sun") — picks its day menu. */
+  day?: string;
   selection: SlotItem[];
 };
 
@@ -433,7 +436,7 @@ export function SubscriptionManager({
             </p>
           )}
           <div className="grid sm:grid-cols-2 gap-2.5 mt-1">
-            {meals.map((m) => {
+            {meals.filter((m) => mealOnDay(m.days, deliveries[active]?.day) || !deliveries[active]?.day || qtyOfMeal(m.id) > 0).map((m) => {
               const hasOptions = (m.optionGroups?.length ?? 0) > 0;
               const qty = hasOptions ? qtyOfMeal(m.id) : (sel[keyOf(m.id, [])]?.qty || 0);
               const lines = hasOptions ? Object.values(sel).filter((l) => l.mealId === m.id) : [];
