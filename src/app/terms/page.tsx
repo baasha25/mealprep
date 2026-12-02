@@ -8,7 +8,7 @@ export const metadata: Metadata = {
 
 export default function TermsPage() {
   return (
-    <LegalDoc title="Terms of Service" updated="August 13, 2026">
+    <LegalDoc title="Terms of Service" updated="December 1, 2026">
       <p className="text-[14px] leading-relaxed" style={{ color: "var(--ink-soft)" }}>
         These Terms of Service (&quot;Terms&quot;) govern your access to and use of PrepFlow (the
         &quot;Service&quot;). PrepFlow is operated by {LEGAL_ENTITY} (&quot;PrepFlow&quot;, &quot;we&quot;, &quot;us&quot;). By
@@ -40,8 +40,20 @@ export default function TermsPage() {
           the trial, continued use of the owner dashboard requires a paid subscription plan. Plan
           prices, order limits, and the platform fee are shown in the app and on our pricing page and
           may be updated on notice. Software subscriptions are billed monthly (or annually) in
-          advance and are non-refundable except where required by law. You may cancel at any time;
-          cancellation takes effect at the end of the current billing period.
+          advance and are non-refundable except under the 90-day subscription guarantee below or
+          where required by law. You may cancel at any time; cancellation takes effect at the end of
+          the current billing period.
+        </p>
+        <p>
+          <strong>90-day subscription guarantee.</strong> If you are a new Kitchen and are not
+          satisfied with PrepFlow, email {LEGAL_CONTACT} within 90 days of your first paid
+          subscription invoice and we will refund the software subscription fees you paid PrepFlow in
+          that period, including sales tax charged on them. The guarantee covers subscription fees
+          only. It does not cover the platform fee on orders already processed, card processing fees
+          charged by Stripe, charges for third-party services, or any amounts paid by or refunded to
+          your customers. One claim per Kitchen. When a refund is issued, your subscription ends and
+          your dashboard becomes read-only, and you may export your data for 30 days. Refunds are made
+          to the original payment method within 10 business days.
         </p>
       </Section>
 

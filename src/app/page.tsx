@@ -383,7 +383,7 @@ function Pricing() {
       </div>
 
       <p className="text-center text-[12.5px] mt-8" style={{ color: "var(--muted)" }}>
-        Annual billing saves about two months. 30-day free trial — no card required. <CurrencyNote />
+        Annual billing saves about two months. 30-day free trial — no card required. Not right for your kitchen? We refund your subscription within 90 days of your first paid invoice. <CurrencyNote />
       </p>
     </section>
   );
