@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { requireBusiness } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { Page, Head } from "@/components/ui";
+import { Page, Head, BackLink } from "@/components/ui";
 import { bpsToPercent } from "@/lib/money";
 import { MealForm, type MealFormInitial } from "../../meal-form";
 import { updateMeal } from "../../actions";
@@ -84,6 +84,7 @@ export default async function EditMealPage({
 
   return (
     <Page>
+      <BackLink href="/dashboard/menu">Menu &amp; recipes</BackLink>
       <Head kicker="Menu" title={`Edit ${meal.name}`} sub="Update this meal." />
       <MealForm action={action} initial={initial} submitLabel="Save changes" ingredientOptions={ingredientOptions} />
     </Page>

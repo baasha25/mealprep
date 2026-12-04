@@ -1,6 +1,6 @@
 import { requireBusiness } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { Page, Head } from "@/components/ui";
+import { Page, Head, BackLink } from "@/components/ui";
 import { MealForm, type MealFormInitial } from "../meal-form";
 import { createMeal } from "../actions";
 import { swatchForIndex } from "@/lib/menu-constants";
@@ -41,6 +41,7 @@ export default async function NewMealPage() {
 
   return (
     <Page>
+      <BackLink href="/dashboard/menu">Menu &amp; recipes</BackLink>
       <Head
         kicker="Menu"
         title="New menu item"

@@ -1,5 +1,5 @@
 import { requireBusiness } from "@/lib/auth";
-import { Page, Head } from "@/components/ui";
+import { Page, Head, BackLink } from "@/components/ui";
 import { ANTHROPIC_ENABLED } from "@/lib/anthropic";
 import { MenuScanner } from "./menu-scanner";
 
@@ -9,6 +9,7 @@ export default async function MenuImportPage() {
   await requireBusiness();
   return (
     <Page>
+      <BackLink href="/dashboard/menu">Menu &amp; recipes</BackLink>
       <Head
         kicker="Menu"
         title="Import menu from a photo"

@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
 
 // The info icon (ⓘ) lives in its own client component (it opens on click, tap,
 // hover and focus); re-exported here so every page keeps importing it from ui.
@@ -10,6 +12,15 @@ export { Hint } from "./hint";
 export const btnPrimary = { background: "var(--pine)", color: "#f4f2ec" } as const;
 export const INP =
   "w-full px-3 py-2 rounded-md border text-[13px] outline-none";
+
+/** The "← Back to …" link at the top of an inner page, above its heading. */
+export function BackLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <Link href={href} className="inline-flex items-center gap-1.5 text-[12.5px] mb-4" style={{ color: "var(--muted)" }}>
+      <ArrowLeft size={14} /> {children}
+    </Link>
+  );
+}
 
 export function Page({ children }: { children: ReactNode }) {
   return <div className="fade px-9 py-8 max-w-6xl">{children}</div>;
