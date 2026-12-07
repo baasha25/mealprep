@@ -19,23 +19,75 @@ import {
   CreditCard,
 } from "lucide-react";
 import { SiteNav } from "@/components/marketing/site-nav";
+import type { Metadata } from "next";
 import { Faq } from "@/components/marketing/faq";
+import { FAQ_ITEMS } from "@/components/marketing/faq-items";
+import { FOUNDER, FOUNDER_READY } from "@/lib/founder";
 
 // Static marketing page — prerendered and served from the CDN for an instant
 // first load. A signed-in owner is bounced to /dashboard by middleware (so this
 // page never needs to run auth or render on demand).
 
+const SITE = process.env.NEXT_PUBLIC_APP_URL || "https://prepflow.ca";
+const TITLE = "PrepFlow | Meal Prep Software for Independent Kitchens";
+const DESCRIPTION =
+  "All-in-one platform for independent meal-prep businesses — storefront, subscriptions, payments, and kitchen operations.";
+
+export const metadata: Metadata = {
+  title: TITLE,
+  description: DESCRIPTION,
+  alternates: { canonical: "/" },
+  openGraph: { title: TITLE, description: DESCRIPTION, url: "/", siteName: "PrepFlow", type: "website", locale: "en_CA" },
+  twitter: { card: "summary_large_image", title: TITLE, description: DESCRIPTION },
+};
+
+// What search engines and AI assistants read about the company, the product and
+// its prices, and the FAQ. Prices mirror the plan cards below (CAD).
+const JSON_LD = [
+  {
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    name: "PrepFlow",
+    url: SITE,
+    logo: `${SITE}/brand/prepflow-logo.png`,
+    description: DESCRIPTION,
+    areaServed: "CA",
+    contactPoint: { "@type": "ContactPoint", contactType: "customer support", email: "support@prepflow.ca", availableLanguage: "English" },
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    name: "PrepFlow",
+    applicationCategory: "BusinessApplication",
+    operatingSystem: "Web",
+    url: SITE,
+    description: DESCRIPTION,
+    offers: [
+      { "@type": "Offer", name: "Starter", price: "79.00", priceCurrency: "CAD", description: "Up to 150 orders a month, 1.5% platform fee on card orders" },
+      { "@type": "Offer", name: "Growth", price: "199.00", priceCurrency: "CAD", description: "Unlimited orders, 1.25% platform fee on card orders" },
+      { "@type": "Offer", name: "Pro", price: "349.00", priceCurrency: "CAD", description: "Unlimited orders, 1.0% platform fee on card orders" },
+    ],
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: FAQ_ITEMS.map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })),
+  },
+];
+
 export default function Home() {
   return (
     <div style={{ background: "var(--paper)" }}>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(JSON_LD).replace(/</g, "\\u003c") }} />
       <SiteNav />
       <Hero />
       <Logos />
       <HowItWorks />
+      <AfterCutoff />
       <Features />
       <Platform />
       <Pricing />
-      <Testimonial />
+      <FounderNote />
       <section id="faq" className="max-w-6xl mx-auto px-6 py-20 md:py-28">
         <SectionKicker>FAQ</SectionKicker>
         <SectionTitle>Questions, answered</SectionTitle>
@@ -78,7 +130,7 @@ function Hero() {
       <div className="max-w-6xl mx-auto px-6 pt-16 md:pt-24 pb-16 grid lg:grid-cols-[1.05fr_1fr] gap-12 items-center">
         <div>
           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full mb-6 text-[12.5px] font-medium" style={{ background: "var(--surface)", border: "1px solid var(--line)", color: "var(--ink-soft)" }}>
-            <Sparkles size={14} style={{ color: "var(--clay)" }} /> One platform for the whole kitchen
+            <Sparkles size={14} style={{ color: "var(--clay)" }} /> For independent meal-prep kitchens
           </div>
           <h1 className="disp text-[42px] md:text-[58px] leading-[1.03] font-medium" style={{ color: "var(--ink)" }}>
             Run your meal-prep business in one place.
@@ -159,7 +211,7 @@ function Logos() {
   return (
     <section className="border-y" style={{ borderColor: "var(--line)", background: "var(--surface)" }}>
       <div className="max-w-6xl mx-auto px-6 py-8 flex flex-wrap items-center justify-center gap-x-10 gap-y-3">
-        <span className="text-[12px]" style={{ color: "var(--muted)" }}>Built for independent meal-prep kitchens</span>
+        <span className="text-[12px]" style={{ color: "var(--muted)" }}>One platform for the whole kitchen, however you sell</span>
         {["Solo meal-prep", "Fitness & macro", "Family meal plans", "Corporate catering", "Multi-day delivery"].map((n) => (
           <span key={n} className="disp text-[16px] font-medium" style={{ color: "var(--ink-soft)", opacity: 0.75 }}>{n}</span>
         ))}
@@ -172,9 +224,9 @@ function Logos() {
 
 function HowItWorks() {
   const steps = [
-    ["Import your kitchen", "Bring your menu, customers, and active subscriptions across from a spreadsheet — import in an afternoon, live in days.", Upload],
+    ["Your next cutoff, on PrepFlow", "Bring your menu, customers, and active subscriptions across from a spreadsheet. Import in an afternoon and take your next weekly cutoff here, not in a group chat.", Upload],
     ["Sell & subscribe", "Open your branded storefront. Diners order, subscribe, and manage their own plans.", Store],
-    ["Run the line", "Production, trim-aware purchasing, labels, packing, and routes — the whole kitchen on one screen.", ChefHat],
+    ["Run the line", "When orders close at your cutoff, the cook counts, shopping list, labels, packing, and routes are already tallied. No Sunday-night spreadsheet.", ChefHat],
   ] as const;
   return (
     <section id="how" className="max-w-6xl mx-auto px-6 py-20 md:py-28">
@@ -201,12 +253,12 @@ function HowItWorks() {
 function Features() {
   const hero = [
     ["Know your true food cost", "A trim-aware engine that turns purchase prices into the true usable cost of every ingredient — so your quantities, recipe costs, and margins reflect what actually happens in the kitchen.", TrendingDown],
-    ["Frictionless migration", "We move your menu, customers, and subscriptions from a spreadsheet with you. Most kitchens finish the import in an afternoon and go live within days — without the dread.", Upload],
+    ["Frictionless migration", "Switching is the part every owner dreads: retyping the menu, losing subscribers in the move. We bring your menu, customers, and subscriptions across from a spreadsheet with you. The import takes an afternoon.", Upload],
     ["Loyalty & referrals", "Turn first-time diners into regulars with built-in points and referral rewards that run themselves.", Star],
   ] as const;
   const rest = [
-    ["Storefront & subscriptions", "Branded ordering, weekly & biweekly plans, skip / pause / swap.", Store],
-    ["Kitchen OS", "Production reports, labels, and packing slips for every run.", ChefHat],
+    ["Storefront & subscriptions", "Branded ordering, weekly & biweekly plans, skip / pause / swap before your cutoff.", Store],
+    ["Kitchen OS", "Cook counts by station the moment orders close, plus labels and packing slips for every run.", ChefHat],
     ["Kitchen display", "Station-by-station tickets so the line always knows what's next.", Monitor],
     ["POS terminal", "Ring up walk-in and in-store orders in seconds.", Wallet],
     ["Inventory & purchasing", "Live stock levels and trim-aware shopping lists.", Boxes],
@@ -382,6 +434,17 @@ function Pricing() {
         ))}
       </div>
 
+      <div className="mt-8 max-w-3xl mx-auto rounded-2xl border px-6 py-5 text-center" style={{ borderColor: "var(--line)", background: "var(--surface)" }}>
+        <p className="text-[14.5px] leading-relaxed" style={{ color: "var(--ink)" }}>
+          A kitchen buying $2,000 of protein and produce a week that over-buys by just 5% throws out about $430 a month. Starter is $79.
+        </p>
+        <p className="text-[12.5px] mt-2" style={{ color: "var(--muted)" }}>
+          The platform fee comes out of card orders only. It is never added to what your customer pays, and e-transfer orders carry no fee at all.
+        </p>
+      </div>
+
+      <PlanTable />
+
       <p className="text-center text-[12.5px] mt-8" style={{ color: "var(--muted)" }}>
         Annual billing saves about two months. 30-day free trial — no card required. Not right for your kitchen? We refund your subscription within 90 days of your first paid invoice. <CurrencyNote />
       </p>
@@ -389,18 +452,118 @@ function Pricing() {
   );
 }
 
-function Testimonial() {
+/* What each plan includes, side by side. Mirrors the plan cards above. */
+function PlanTable() {
+  const Y = true, N = false;
+  const rows: [string, string | boolean, string | boolean, string | boolean][] = [
+    ["Orders a month", "Up to 150", "Unlimited", "Unlimited"],
+    ["Platform fee on card orders", "1.5%", "1.25%", "1.0%"],
+    ["Fee on e-transfer orders", "None", "None", "None"],
+    ["Branded storefront & meal-plan subscriptions", Y, Y, Y],
+    ["Kitchen OS: cook counts, labels, packing", Y, Y, Y],
+    ["Trim-aware purchasing & waste dashboard", Y, Y, Y],
+    ["Migration from your old tool", Y, Y, Y],
+    ["Loyalty, referrals & email receipts", Y, Y, Y],
+    ["Advanced analytics & retention reports", N, Y, Y],
+    ["Delivery zones & route planning", N, Y, Y],
+    ["Email campaigns, coupons & gift cards", N, Y, Y],
+    ["Priority support", N, Y, Y],
+    ["Invoice scanning: photo to inventory", N, N, Y],
+    ["Priority onboarding & concierge migration", N, N, Y],
+  ];
+  const cell = (v: string | boolean) =>
+    typeof v === "string" ? (
+      <span style={{ color: "var(--ink)" }}>{v}</span>
+    ) : v ? (
+      <Check size={16} className="inline" style={{ color: "var(--pine)" }} aria-label="Included" />
+    ) : (
+      <span style={{ color: "var(--muted)" }} aria-label="Not included">–</span>
+    );
+  return (
+    <div className="mt-10 max-w-4xl mx-auto overflow-x-auto">
+      <table className="w-full text-[13px]" style={{ borderCollapse: "collapse" }}>
+        <caption className="text-[12px] font-semibold uppercase tracking-wide mb-3 text-left" style={{ color: "var(--muted)" }}>Compare plans</caption>
+        <thead>
+          <tr style={{ borderBottom: "1px solid var(--line)" }}>
+            <th className="text-left font-medium py-2.5 pr-3" style={{ color: "var(--muted)" }}>What you get</th>
+            {["Starter", "Growth", "Pro"].map((n) => (
+              <th key={n} className="text-center font-semibold py-2.5 px-3 w-[18%]" style={{ color: "var(--ink)" }}>{n}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(([label, a, b, c]) => (
+            <tr key={label} style={{ borderBottom: "1px solid var(--line)" }}>
+              <th scope="row" className="text-left font-normal py-2.5 pr-3" style={{ color: "var(--ink-soft)" }}>{label}</th>
+              <td className="text-center py-2.5 px-3">{cell(a)}</td>
+              <td className="text-center py-2.5 px-3">{cell(b)}</td>
+              <td className="text-center py-2.5 px-3">{cell(c)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/* Real screens, so a visitor sees the after-state and not just a list of modules. */
+function AfterCutoff() {
+  const shots = [
+    { src: "/site/cook-counts", w: 1120, h: 880, alt: "PrepFlow production screen: cook counts for the week grouped by station, 14 Vegan Buddha Bowl on the cold station, 25 meals on the grill", title: "Cutoff closes. The cook counts are done.", text: "Every order and every subscriber pick, tallied by station, the moment orders close." },
+    { src: "/site/import", w: 1120, h: 880, alt: "PrepFlow import screen with tabs for menu, customers, subscriptions and inventory, and a CSV upload", title: "Moving in is a spreadsheet, not a project.", text: "Menu, customers, subscriptions and stock come across from a CSV. Download the template or paste what you have." },
+  ];
+  return (
+    <section className="max-w-6xl mx-auto px-6 pb-20 md:pb-28">
+      <div className="grid md:grid-cols-2 gap-6">
+        {shots.map((sh) => (
+          <figure key={sh.src} className="rounded-2xl border overflow-hidden" style={{ borderColor: "var(--line)", background: "var(--surface)" }}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={`${sh.src}.png`}
+              srcSet={`${sh.src}-560.png 560w, ${sh.src}.png 1120w`}
+              sizes="(min-width: 768px) 560px, 100vw"
+              width={sh.w}
+              height={sh.h}
+              alt={sh.alt}
+              loading="lazy"
+              className="block w-full h-auto"
+              style={{ borderBottom: "1px solid var(--line)" }}
+            />
+            <figcaption className="p-5">
+              <div className="text-[16px] font-semibold" style={{ color: "var(--ink)" }}>{sh.title}</div>
+              <p className="text-[13.5px] mt-1 leading-relaxed" style={{ color: "var(--ink-soft)" }}>{sh.text}</p>
+            </figcaption>
+          </figure>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/* The person behind PrepFlow. Renders nothing until src/lib/founder.ts is filled in with real details. */
+function FounderNote() {
+  if (!FOUNDER_READY) return null;
   return (
     <section className="py-16" style={{ background: "var(--surface)", borderTop: "1px solid var(--line)", borderBottom: "1px solid var(--line)" }}>
-      <div className="max-w-3xl mx-auto px-6 text-center">
-        <div className="disp text-[24px] md:text-[30px] leading-snug font-medium" style={{ color: "var(--ink)" }}>
-          &ldquo;PrepFlow showed us $600 a month we were literally throwing in the trash. It paid for itself the first week.&rdquo;
-        </div>
-        <div className="mt-5 flex items-center justify-center gap-3">
-          <div className="grid place-items-center w-9 h-9 rounded-full disp font-medium" style={{ background: "var(--pine)", color: "#f4f2ec" }}>C</div>
-          <div className="text-left">
-            <div className="text-[13.5px] font-semibold" style={{ color: "var(--ink)" }}>Carla M.</div>
-            <div className="text-[12px]" style={{ color: "var(--muted)" }}>Owner, Greenleaf Kitchen</div>
+      <div className="max-w-3xl mx-auto px-6 flex flex-col sm:flex-row gap-6 items-start">
+        {FOUNDER.photo && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={FOUNDER.photo} alt={FOUNDER.name} width={96} height={96} loading="lazy" className="w-24 h-24 rounded-full object-cover shrink-0" />
+        )}
+        <div>
+          <div className="text-[11px] font-semibold tracking-[0.16em] uppercase mb-2" style={{ color: "var(--clay)" }}>Why I built this</div>
+          {FOUNDER.story.map((para) => (
+            <p key={para} className="text-[15px] leading-relaxed mb-3" style={{ color: "var(--ink)" }}>{para}</p>
+          ))}
+          <div className="text-[13.5px] font-semibold" style={{ color: "var(--ink)" }}>{FOUNDER.name}</div>
+          <div className="text-[12px]" style={{ color: "var(--muted)" }}>
+            {FOUNDER.role}
+            {FOUNDER.linkedin && (
+              <>
+                {" · "}
+                <a href={FOUNDER.linkedin} target="_blank" rel="noopener noreferrer" className="underline">LinkedIn</a>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -448,7 +611,6 @@ function Footer() {
             <a href="#features" className="block">Features</a>
             <a href="#how" className="block">How it works</a>
             <a href="#pricing" className="block">Pricing</a>
-            <Link href="/store" className="block">Live storefront</Link>
           </div>
         </div>
         <div>

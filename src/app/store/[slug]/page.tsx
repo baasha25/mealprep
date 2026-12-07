@@ -10,7 +10,7 @@ import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { etransferOffer } from "@/lib/etransfer";
 import { getStorefrontBusiness, publicStoreUrls } from "@/lib/storefront";
-import { cldImage } from "@/lib/cloudinary";
+import { cldImage, cldSrcSet } from "@/lib/cloudinary";
 import { storeTitle, storeDescription, storeJsonLd, jsonLdScript, type SeoMeal } from "@/lib/seo";
 import { StoreHeader } from "./store-header";
 import {
@@ -128,6 +128,7 @@ export default async function StorePage({
     priceCents: m.priceCents,
     swatch: m.swatch,
     imageUrl: cldImage(m.imageUrl, { w: 700, h: 400 }),
+    imageSrcSet: cldSrcSet(m.imageUrl, [400, 700, 1000], 400 / 700),
     isAddOn: m.isAddOn,
     days: sanitizeMealDays(m.deliveryDays),
     upsellPrompt: m.upsellPrompt,

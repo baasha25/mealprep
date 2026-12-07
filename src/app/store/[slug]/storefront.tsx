@@ -57,6 +57,8 @@ export type StoreMeal = {
   priceCents: number;
   swatch: string;
   imageUrl: string | null;
+  /** Several widths of the photo for phones vs desktops (Cloudinary photos only). */
+  imageSrcSet?: string;
   isAddOn: boolean;
   /** Weekdays this meal is offered for ("Sun", "Wed"); empty or missing = every delivery day. */
   days?: string[];
@@ -613,6 +615,8 @@ export function Storefront({
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={m.imageUrl}
+                      srcSet={m.imageSrcSet}
+                      sizes={m.imageSrcSet ? "(min-width: 640px) 380px, 100vw" : undefined}
                       alt={m.name}
                       loading="lazy"
                       className="absolute inset-0 w-full h-full object-cover"

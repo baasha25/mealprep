@@ -21,6 +21,7 @@ const fraunces = Fraunces({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || "https://prepflow.ca"),
   title: "PrepFlow",
   description:
     "All-in-one platform for independent meal-prep businesses — storefront, subscriptions, payments, and kitchen operations.",

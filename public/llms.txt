@@ -1,0 +1,37 @@
+# PrepFlow
+
+> All-in-one software for independent meal-prep, catering and prepared-food kitchens in Canada: online storefront, weekly meal-plan subscriptions, payments, kitchen production, trim-aware purchasing, labels, delivery routes and a real profit-and-loss report.
+
+PrepFlow is built for owner-operated kitchens that take orders ahead of a weekly cutoff. It is not a restaurant POS for dine-in service, a delivery marketplace, or a courier service.
+
+## Pricing (CAD, per month)
+
+- Starter: $79, up to 150 orders a month, 1.5% platform fee on card orders
+- Growth: $199, unlimited orders, 1.25% platform fee on card orders
+- Pro: $349, unlimited orders, 1.0% platform fee on card orders
+- 30-day free trial, no credit card required. Annual billing saves about two months.
+- 90-day subscription guarantee: subscription fees refunded within 90 days of the first paid invoice.
+- Kitchens connect their own Stripe account; card processing is passed through at Stripe's cost. Orders paid by Interac e-Transfer carry no card fee and no platform fee.
+
+## What it does
+
+- Branded storefront with one-time orders and weekly or biweekly meal plans; customers skip, pause or swap before the cutoff
+- Menus by delivery day and a weekly menu schedule
+- Kitchen production: cook counts by station when orders close, labels and packing slips
+- Trim-aware purchasing: turns purchase prices into true usable-yield cost, with a waste and over-buying view
+- Recipe costing, margins per meal, and a profit-and-loss report with labour and overhead
+- Delivery zones by postal code, routes and driver checklists
+- Email campaigns, coupons, gift cards, loyalty points, win-back emails
+- CSV import for menu, customers, subscriptions and inventory; order-history import from Shopify, WooCommerce and Square; CSV export of all data
+
+## Pages
+
+- [Home](https://prepflow.ca/): product overview, pricing and FAQ
+- [Profit Leak Audit](https://prepflow.ca/audit): free two-minute estimate of margin lost to trim and over-buying
+- [Recipe Profit Calculator](https://prepflow.ca/calculator): free plate-cost and margin calculator
+- [Terms of Service](https://prepflow.ca/terms)
+- [Privacy Policy](https://prepflow.ca/privacy)
+
+## Contact
+
+support@prepflow.ca

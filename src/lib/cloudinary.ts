@@ -46,6 +46,20 @@ export function cldImage(
 }
 
 /**
+ * A `srcset` for a Cloudinary photo at several widths (same crop ratio), so a
+ * phone downloads a small file and a desktop a sharp one. Returns undefined for
+ * non-Cloudinary or empty values (the plain `src` is then used as is).
+ */
+export function cldSrcSet(
+  url: string | null | undefined,
+  widths: number[],
+  ratio: number, // height / width
+): string | undefined {
+  if (!url || !url.includes("res.cloudinary.com") || !url.includes("/upload/")) return undefined;
+  return widths.map((w) => `${cldImage(url, { w, h: Math.round(w * ratio) })} ${w}w`).join(", ");
+}
+
+/**
  * Deliver a LOGO: fit within a bounding box (never crop or fill), keep any
  * transparency, auto format + quality. Constrained by height (logos vary wildly
  * in aspect ratio) with a generous max width. Requested at 2× for retina.
