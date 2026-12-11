@@ -108,7 +108,7 @@ const STEPS: Step[] = [
     kicker: "Subscriptions that run themselves",
     title: "Customers pick their meals. You don't chase them.",
     blurb:
-      "Subscribers choose each week's meals in their account before your cut-off, skip or pause when they travel, and add extras at their plan price. Miss the cut-off? PrepFlow picks a box from what they've enjoyed before. At the cut-off every subscriber becomes a paid order, zoned and ready for the kitchen.",
+      "Subscribers choose each week's meals in their account before your cut-off, skip or pause when they travel, move to a bigger or smaller plan, and add extras at their plan price. Miss the cut-off? PrepFlow picks a box from what they've enjoyed before. At the cut-off every subscriber becomes a paid order, zoned and ready for the kitchen.",
     points: [
       "Reminder emails, texts and phone notifications before the cut-off; picks lock when it passes",
       "Extras beyond the plan ride in the same box, billed on the next payment",

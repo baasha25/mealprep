@@ -13,6 +13,10 @@ import { advanceDeliveryDate, canModifyNextDelivery, canPause, canResume, delive
 import { creditSkippedCycle } from "@/lib/subscription-skip-credit";
 import { recoverLostExtras, cancelPlanCollectingExtras } from "@/lib/subscription-extras-recovery";
 import { formatCents } from "@/lib/money";
+import { subscriptionWeeklyCharge } from "@/lib/subscription-orders";
+import { planChange, planChangeSummary } from "@/lib/plan-change";
+import { stripePlanLine, applyStripePlanChange, balanceIsOnlyPlanChanges, type StripePlanLine } from "@/lib/plan-change-run";
+import { nounsFor } from "@/lib/nouns";
 import {
   currentCycleDeliveries,
   upcomingDeliveries,
@@ -424,4 +428,128 @@ export async function updateSmsPrefs(formData: FormData): Promise<void> {
   const optIn = formData.get("smsOptIn") === "on" && phone.length > 0;
   await db.customer.update({ where: { id: ctx.customer.id }, data: { phone: phone || null, smsOptIn: optIn } });
   revalidatePath("/account");
+}
+
+/* ----------------------------- change plan size ----------------------------- */
+
+const PlanChangeInput = z.object({ subscriptionId: z.string().min(1), planId: z.string().min(1) });
+
+export type PlanChangePreview = { ok: true; lines: string[]; adjustCents: number; newChargeCents: number } | { ok: false; message: string };
+
+/** Everything a plan change needs, worked out once for both the preview and the change itself. */
+async function planChangeContext(input: { subscriptionId: string; planId: string }) {
+  const parsed = PlanChangeInput.safeParse(input);
+  if (!parsed.success) return { ok: false as const, message: "Pick a plan." };
+  const owned = await loadOwnedSubscription(parsed.data.subscriptionId);
+  if (!owned) return { ok: false as const, message: "Subscription not found." };
+  const { sub } = owned;
+  if (sub.status === "canceled") return { ok: false as const, message: "This subscription is canceled." };
+  if (sub.status !== "active") return { ok: false as const, message: "Resume your plan first, then change it." };
+  if (sub.planId === parsed.data.planId) return { ok: false as const, message: "You're already on this plan." };
+
+  const [oldPlan, newPlan, business, settings] = await Promise.all([
+    db.plan.findUnique({ where: { id: sub.planId } }),
+    db.plan.findFirst({ where: { id: parsed.data.planId, businessId: sub.businessId, active: true } }),
+    db.business.findUnique({ where: { id: sub.businessId }, select: { name: true } }),
+    db.businessSettings.findUnique({ where: { businessId: sub.businessId }, select: { cutoff: true, timezone: true, itemNoun: true } }),
+  ]);
+  if (!oldPlan || !newPlan || !business) return { ok: false as const, message: "That plan isn't available." };
+
+  const intervalCount: 1 | 2 = sub.frequency === "biweekly" ? 2 : 1;
+  const charge = (p: { mealsPerWeek: number; perMealPriceCents: number }) => subscriptionWeeklyCharge({ mealsPerWeek: p.mealsPerWeek, perMealPriceCents: p.perMealPriceCents, deliveryFeeCents: 0, intervalCount }).planCents;
+
+  // What the customer pays today comes from Stripe (the source of truth for a
+  // plan whose price was changed after they joined); our own table otherwise.
+  let line: StripePlanLine | null = null;
+  if (STRIPE_ENABLED && sub.stripeSubscriptionId) {
+    try {
+      line = await stripePlanLine(sub.stripeSubscriptionId, sub.stripeFeeItemId);
+    } catch (err) {
+      console.error("[plan-change] Stripe lookup failed:", err);
+      return { ok: false as const, message: "We couldn't reach billing just now. Please try again." };
+    }
+    if (!line) return { ok: false as const, message: "We couldn't find your plan in billing. Please contact the kitchen." };
+    // A skip credit still waiting on the next payment was worked out at the old
+    // price, so a plan change on top of it would bill the wrong amount. An
+    // earlier plan change is fine: those add up correctly (A to B, then B to C,
+    // settles C minus A), so a customer can change their mind straight away.
+    if (line.balanceCents !== 0) {
+      const onlyPlanChanges = await balanceIsOnlyPlanChanges(line.customerId, line.balanceCents).catch(() => false);
+      if (!onlyPlanChanges) return { ok: false as const, message: "Your next payment already has a credit on it. You can change plan as soon as that payment has gone through." };
+    }
+  }
+
+  const rule = settings ? { cutoff: settings.cutoff, timezone: settings.timezone } : null;
+  const tz = settings?.timezone || DEFAULT_TIMEZONE;
+  const now = new Date();
+  const nextDeliveryOpen = Boolean(sub.nextDeliveryDate) && !scheduleIsStale(now, sub.nextDeliveryDate, (d) => deliveryLockAt(d, rule));
+
+  // Two moments when the change would land on a half-made order, so it waits:
+  // a two-day subscriber with one delivery locked and the other still open, and
+  // the short gap between a cut-off passing and the kitchen's order being made.
+  const cycleDates = await editableDeliveryDates(sub);
+  const lockedDates = cycleDates.filter((d) => deliveryLockAt(d, rule).getTime() <= now.getTime());
+  if (lockedDates.length > 0) {
+    const fmt = (d: Date) => d.toLocaleDateString("en-US", { timeZone: tz, weekday: "short", month: "short", day: "numeric" });
+    if (lockedDates.length < cycleDates.length) {
+      const last = cycleDates[cycleDates.length - 1];
+      return { ok: false as const, message: `Part of this week's order is already locked in. You can change plan once your ${fmt(last)} delivery is locked too.` };
+    }
+    const made = await db.order.count({ where: { subscriptionId: sub.id, deliveryDate: { in: lockedDates } } });
+    if (made < lockedDates.length) return { ok: false as const, message: "Your next delivery is being locked in right now. Please try again in an hour." };
+  }
+  const change = planChange({ oldChargeCents: line ? line.unitAmountCents : charge(oldPlan), newChargeCents: charge(newPlan), nextDeliveryOpen });
+  const nextDeliveryLabel = sub.nextDeliveryDate ? sub.nextDeliveryDate.toLocaleDateString("en-US", { timeZone: tz, weekday: "short", month: "short", day: "numeric" }) : null;
+
+  // Meals already picked for the delivery (or deliveries) still open this cycle.
+  let pickedNow = 0;
+  if (nextDeliveryOpen) {
+    const picks = await db.subscriptionSelectionItem.aggregate({ where: { selection: { subscriptionId: sub.id, deliveryDate: { in: cycleDates } } }, _sum: { qty: true } });
+    pickedNow = picks._sum.qty ?? 0;
+  }
+  const lines = planChangeSummary({ change, newPlanName: newPlan.name, newMeals: newPlan.mealsPerWeek, everyLabel: intervalCount === 2 ? "2 weeks" : "week", nextDeliveryLabel, nextDeliveryOpen, noun: nounsFor(settings?.itemNoun), pickedNow });
+  return { ok: true as const, sub, oldPlan, newPlan, business, line, change, intervalCount, nextDeliveryLabel, lines };
+}
+
+/** What changing to this plan would do to the customer's payments. Changes nothing. */
+export async function previewPlanChange(input: { subscriptionId: string; planId: string }): Promise<PlanChangePreview> {
+  const ctx = await planChangeContext(input);
+  if (!ctx.ok) return ctx;
+  return { ok: true, lines: ctx.lines, adjustCents: ctx.change.adjustCents, newChargeCents: ctx.change.newChargeCents };
+}
+
+/** Move the subscription to another of the kitchen's plans. */
+export async function changePlan(input: { subscriptionId: string; planId: string }): Promise<SubActionResult> {
+  const ctx = await planChangeContext(input);
+  if (!ctx.ok) return ctx;
+  const { sub, oldPlan, newPlan, business, line, change, intervalCount, nextDeliveryLabel } = ctx;
+
+  // Claim the change in our own table first: only one request can move the plan
+  // off the old one, so a double tap can never adjust the payment twice.
+  const claimed = await db.subscription.updateMany({ where: { id: sub.id, planId: oldPlan.id, status: "active" }, data: { planId: newPlan.id } });
+  if (claimed.count === 0) return { ok: false, message: "Your plan was just changed. Refresh to see it." };
+
+  if (line && sub.stripeSubscriptionId) {
+    try {
+      await applyStripePlanChange({
+        stripeSubscriptionId: sub.stripeSubscriptionId,
+        line,
+        planId: newPlan.id,
+        productName: `${business.name} — ${newPlan.name}`,
+        newChargeCents: change.newChargeCents,
+        intervalCount,
+        adjustCents: change.adjustCents,
+        adjustDescription: `Plan change: ${oldPlan.name} to ${newPlan.name}${nextDeliveryLabel ? ` · ${nextDeliveryLabel} delivery` : ""}`,
+        subscriptionId: sub.id,
+      });
+    } catch (err) {
+      console.error(`[plan-change] Stripe update failed for ${sub.id}:`, err);
+      await db.subscription.updateMany({ where: { id: sub.id, planId: newPlan.id }, data: { planId: oldPlan.id } });
+      return { ok: false, message: "We couldn't change your plan just now. Nothing was changed. Please try again." };
+    }
+  }
+
+  revalidatePath("/store/[slug]/account", "page");
+  const tail = change.adjustCents > 0 ? ` ${formatCents(change.adjustCents)} is added to your next payment.` : change.adjustCents < 0 ? ` ${formatCents(-change.adjustCents)} comes off your next payment.` : "";
+  return { ok: true, message: `You're now on ${newPlan.name}.${tail}` };
 }

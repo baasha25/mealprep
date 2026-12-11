@@ -19,6 +19,7 @@ import { zoneForPostal, zoneDays, kitchenDaysWithZones, type ZoneLike } from "@/
 import { formatCents } from "@/lib/money";
 import { picksFromSnapshot } from "@/lib/meal-options";
 import { nounsFor } from "@/lib/nouns";
+import { subscriptionWeeklyCharge } from "@/lib/subscription-orders";
 import { SubscriptionManager, type ManagerMeal, type DeliverySlot } from "@/app/account/subscription-manager";
 import { RateMeals, type ReviewableMeal } from "@/app/account/rate-meals";
 import { DeliveryAddress } from "@/app/account/delivery-address";
@@ -117,6 +118,17 @@ export default async function KitchenAccountPage({
       selections: { include: { items: true } },
     },
   });
+
+  // "Change plan": the kitchen's active plans, priced for this subscriber's billing frequency.
+  const planInterval: 1 | 2 = subscription?.frequency === "biweekly" ? 2 : 1;
+  const planChoices = subscription
+    ? (await db.plan.findMany({ where: { businessId: business.id, OR: [{ active: true }, { id: subscription.planId }] }, orderBy: { mealsPerWeek: "asc" } })).map((p) => ({
+        id: p.id,
+        name: p.name,
+        mealsPerWeek: p.mealsPerWeek,
+        chargeCents: subscriptionWeeklyCharge({ mealsPerWeek: p.mealsPerWeek, perMealPriceCents: p.perMealPriceCents, deliveryFeeCents: 0, intervalCount: planInterval }).planCents,
+      }))
+    : [];
 
   const address = await db.address.findFirst({
     where: { customerId: customer.id },
@@ -328,6 +340,9 @@ export default async function KitchenAccountPage({
           subscriptionId={subscription.id}
           status={subscription.status as "active" | "paused" | "canceled"}
           planName={subscription.plan.name}
+          planId={subscription.planId}
+          plans={planChoices}
+          everyLabel={planInterval === 2 ? "2 weeks" : "week"}
           frequencyLabel={subscription.frequency === "weekly" ? "Weekly" : "Every 2 weeks"}
           nextDeliveryLabel={deliveries[0]?.label ?? (nextDate ? dateFmt.format(nextDate) : "—")}
           cutoffLabel={business.settings?.cutoff ?? "48h before delivery"}

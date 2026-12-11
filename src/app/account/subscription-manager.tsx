@@ -27,6 +27,7 @@ import {
   updateSelection,
   updateDeliveryDays,
 } from "./actions";
+import { PlanChanger, type PlanChoice } from "./plan-changer";
 
 export type ManagerOption = { id: string; name: string; priceDeltaCents: number; isDefault: boolean };
 export type ManagerOptionGroup = { id: string; name: string; minSelect: number; maxSelect: number; options: ManagerOption[] };
@@ -48,6 +49,9 @@ export function SubscriptionManager({
   subscriptionId,
   status,
   planName,
+  planId,
+  plans = [],
+  everyLabel = "week",
   frequencyLabel,
   nextDeliveryLabel,
   cutoffLabel,
@@ -66,6 +70,10 @@ export function SubscriptionManager({
   subscriptionId: string;
   status: "active" | "paused" | "canceled";
   planName: string;
+  /** For "Change plan": the plan they are on and the kitchen's active plans, priced for their billing frequency. */
+  planId?: string;
+  plans?: PlanChoice[];
+  everyLabel?: string;
   frequencyLabel: string;
   nextDeliveryLabel: string;
   cutoffLabel: string;
@@ -323,6 +331,10 @@ export function SubscriptionManager({
               </div>
             </div>
           </div>
+        )}
+
+        {planId && plans.length > 1 && (
+          <PlanChanger subscriptionId={subscriptionId} currentPlanId={planId} plans={plans} everyLabel={everyLabel} paused={paused} nouns={N} onResult={flash} />
         )}
       </div>
 
