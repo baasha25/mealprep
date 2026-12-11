@@ -1,5 +1,6 @@
 "use server";
 
+import { cancelPlanCollectingExtras } from "@/lib/subscription-extras-recovery";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireOwner, assertWritable } from "@/lib/auth";
@@ -64,9 +65,12 @@ export async function cancelSubscriptionByOwner(subscriptionId: string): Promise
   if (!owned) return { ok: false, message: "Subscription not found." };
   const { business, sub } = owned;
   if (sub.status === "canceled") return { ok: false, message: "Already cancelled." };
+  // Deliveries not yet out are cancelled with the plan (below); their extras are
+  // dropped, while extras on deliveries already made are collected on a final invoice.
+  const undelivered = await db.order.findMany({ where: { subscriptionId: sub.id, status: { in: ["paid", "in_production", "packed"] }, deliveryDate: { gt: new Date() } }, select: { id: true } });
   if (STRIPE_ENABLED && sub.stripeSubscriptionId && !business.isDemo) {
     try {
-      await stripe.subscriptions.cancel(sub.stripeSubscriptionId);
+      await cancelPlanCollectingExtras({ subscriptionId: sub.id, stripeSubscriptionId: sub.stripeSubscriptionId, cancelledOrderIds: undelivered.map((o) => o.id) });
     } catch (err) {
       const msg = String((err as Error)?.message ?? err);
       if (!/No such subscription|already been canceled|canceled subscription/i.test(msg)) {

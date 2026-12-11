@@ -11,6 +11,7 @@ import { stripe, STRIPE_ENABLED } from "@/lib/stripe";
 import { getCustomerContext } from "@/lib/customer-auth";
 import { advanceDeliveryDate, canModifyNextDelivery, canPause, canResume, deliveryLockAt, scheduleIsStale, type CutoffRule } from "@/lib/subscriptions";
 import { creditSkippedCycle } from "@/lib/subscription-skip-credit";
+import { recoverLostExtras, cancelPlanCollectingExtras } from "@/lib/subscription-extras-recovery";
 import { formatCents } from "@/lib/money";
 import {
   currentCycleDeliveries,
@@ -25,17 +26,23 @@ import { enabledDeliveryDays, sanitizePreferredDays } from "@/lib/delivery-days"
 async function syncStripe(
   stripeSubscriptionId: string | null,
   action: "pause" | "resume" | "cancel",
+  subscriptionId?: string,
 ): Promise<void> {
   if (!STRIPE_ENABLED || !stripeSubscriptionId) return;
   try {
     if (action === "cancel") {
-      await stripe.subscriptions.cancel(stripeSubscriptionId);
+      // One final invoice for extras already delivered but not yet billed.
+      if (subscriptionId) await cancelPlanCollectingExtras({ subscriptionId, stripeSubscriptionId });
+      else await stripe.subscriptions.cancel(stripeSubscriptionId);
     } else if (action === "pause") {
       await stripe.subscriptions.update(stripeSubscriptionId, {
         pause_collection: { behavior: "void" },
       });
     } else {
       await stripe.subscriptions.update(stripeSubscriptionId, { pause_collection: null });
+      // Extras that were owed when the plan was paused went down with a voided
+      // invoice: put them back so they ride the first payment after the pause.
+      if (subscriptionId) await recoverLostExtras(subscriptionId);
     }
   } catch (err) {
     console.error(`[stripe] subscription ${action} failed:`, err);
@@ -90,7 +97,7 @@ export async function resumeSubscription(subscriptionId: string): Promise<SubAct
       if (!taken) await tx.subscriptionSelection.updateMany({ where: { subscriptionId, deliveryDate: sub.nextDeliveryDate }, data: { deliveryDate: realigned } });
     }
   });
-  await syncStripe(sub.stripeSubscriptionId, "resume");
+  await syncStripe(sub.stripeSubscriptionId, "resume", subscriptionId);
   revalidatePath("/store/[slug]/account", "page");
   return { ok: true, message: "Subscription resumed." };
 }
@@ -126,7 +133,7 @@ export async function cancelSubscription(subscriptionId: string): Promise<SubAct
     return { ok: false, message: "This subscription is already canceled." };
 
   await db.subscription.update({ where: { id: subscriptionId }, data: { status: "canceled" } });
-  await syncStripe(owned.sub.stripeSubscriptionId, "cancel");
+  await syncStripe(owned.sub.stripeSubscriptionId, "cancel", subscriptionId);
   revalidatePath("/store/[slug]/account", "page");
   return { ok: true, message: "Your subscription has been canceled." };
 }
