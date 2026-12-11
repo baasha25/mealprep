@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { planChange, planChangeSummary } from "./plan-change";
+import { planChange, planChangeSummary, planDebitAtCancel } from "./plan-change";
 
 describe("changing plan size", () => {
   it("settles one cycle's difference when the next delivery is still open", () => {
@@ -43,5 +43,19 @@ describe("changing plan size", () => {
     const lines = planChangeSummary({ change, newPlanName: "Athlete", newMeals: 14, everyLabel: "2 weeks", nextDeliveryLabel: "Wed, Dec 16", nextDeliveryOpen: false });
     expect(lines[0]).toContain("every 2 weeks");
     expect(lines[1]).toBe("Your Wed, Dec 16 delivery is already locked on your current plan. The new plan starts with the delivery after it.");
+  });
+});
+
+describe("cancelling with a bigger-plan difference still owed", () => {
+  it("collects it when the bigger box was made", () => {
+    expect(planDebitAtCancel({ balanceCents: 3360, onlyPlanChanges: true, deliveryMade: true })).toBe("collect");
+  });
+  it("forgives it when the plan ended before the box was made", () => {
+    expect(planDebitAtCancel({ balanceCents: 3360, onlyPlanChanges: true, deliveryMade: false })).toBe("forgive");
+  });
+  it("leaves a credit, a zero balance, or a balance mixed with something else alone", () => {
+    expect(planDebitAtCancel({ balanceCents: -3360, onlyPlanChanges: true, deliveryMade: true })).toBe("leave");
+    expect(planDebitAtCancel({ balanceCents: 0, onlyPlanChanges: false, deliveryMade: true })).toBe("leave");
+    expect(planDebitAtCancel({ balanceCents: 500, onlyPlanChanges: false, deliveryMade: true })).toBe("leave");
   });
 });

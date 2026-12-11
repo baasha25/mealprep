@@ -2,6 +2,7 @@
 
 import type Stripe from "stripe";
 import { stripe, STRIPE_ENABLED, PLATFORM_CURRENCY } from "@/lib/stripe";
+import { planDebitAtCancel } from "@/lib/plan-change";
 
 export type StripePlanLine = { itemId: string; unitAmountCents: number; customerId: string; currency: string; balanceCents: number };
 
@@ -32,14 +33,88 @@ export async function stripePlanLine(stripeSubscriptionId: string, stripeFeeItem
  * Plan changes stack correctly; a skip credit under one does not.
  */
 export async function balanceIsOnlyPlanChanges(customerId: string, balanceCents: number): Promise<boolean> {
+  return (await planChangeChain(customerId, balanceCents)) !== null;
+}
+
+/**
+ * The plan-change entries that make up the whole balance, or null when the
+ * balance holds anything else. `newestId` names the chain (for idempotency);
+ * `since` is when the first of them was made (Unix seconds).
+ */
+async function planChangeChain(customerId: string, balanceCents: number): Promise<{ newestId: string; since: number } | null> {
+  if (balanceCents === 0) return null;
   const list = await stripe.customers.listBalanceTransactions(customerId, { limit: 20 });
   let expected = balanceCents;
   for (const t of list.data) {
-    if (t.ending_balance !== expected || t.metadata?.kind !== "plan_change") return false;
+    if (t.ending_balance !== expected || t.metadata?.kind !== "plan_change") return null;
     expected = t.ending_balance - t.amount;
-    if (expected === 0) return true;
+    if (expected === 0) return { newestId: list.data[0].id, since: t.created };
   }
-  return false;
+  return null;
+}
+
+/**
+ * Before a plan is cancelled: settle a bigger-plan difference still waiting on
+ * the customer's balance. It was due on the next plan payment, which a cancel
+ * removes, so without this the kitchen is never paid for the bigger box (and
+ * the amount would hit the customer's first payment if they ever came back).
+ *
+ * If the bigger box was made (an order created after the change, not one being
+ * cancelled with the plan), the amount moves off the balance onto a pending
+ * invoice line, which the cancel's final invoice collects. If the plan ended
+ * before the box was made, the amount is simply cleared. The balance is
+ * cleared first, so a failure can never charge the customer twice.
+ */
+export async function settlePlanChangeDebitBeforeCancel(opts: { subscriptionId: string; stripeSubscriptionId: string; cancelledOrderIds?: readonly string[] }): Promise<"collect" | "forgive" | "leave"> {
+  if (!STRIPE_ENABLED) return "leave";
+  const s = await stripe.subscriptions.retrieve(opts.stripeSubscriptionId, { expand: ["customer"] });
+  const customer = s.customer;
+  if (typeof customer !== "object" || customer === null || !("balance" in customer)) return "leave";
+  const balanceCents = customer.balance ?? 0;
+  if (!(balanceCents > 0)) return "leave";
+  const chain = await planChangeChain(customer.id, balanceCents);
+
+  let deliveryMade = false;
+  if (chain) {
+    const { db } = await import("@/lib/db");
+    const made = await db.order.count({
+      where: {
+        subscriptionId: opts.subscriptionId,
+        createdAt: { gte: new Date(chain.since * 1000) },
+        status: { notIn: ["canceled", "refunded"] },
+        ...(opts.cancelledOrderIds?.length ? { id: { notIn: [...opts.cancelledOrderIds] } } : {}),
+      },
+    });
+    deliveryMade = made > 0;
+  }
+  const decision = planDebitAtCancel({ balanceCents, onlyPlanChanges: chain !== null, deliveryMade });
+  if (decision === "leave" || !chain) return "leave";
+
+  const currency = s.currency || PLATFORM_CURRENCY;
+  await stripe.customers.createBalanceTransaction(
+    customer.id,
+    {
+      amount: -balanceCents,
+      currency,
+      description: decision === "collect" ? "Plan change difference moved to the final invoice" : "Plan change difference not charged: the plan ended before that delivery was made",
+      metadata: { kind: "plan_change_settled", subscriptionId: opts.subscriptionId, outcome: decision },
+    },
+    { idempotencyKey: `plan-debit-clear-${chain.newestId}` },
+  );
+  if (decision === "collect") {
+    await stripe.invoiceItems.create(
+      {
+        customer: customer.id,
+        subscription: opts.stripeSubscriptionId,
+        currency,
+        amount: balanceCents,
+        description: "Bigger plan: the difference for your last delivery",
+        metadata: { kind: "plan_change_difference", subscriptionId: opts.subscriptionId },
+      },
+      { idempotencyKey: `plan-debit-item-${chain.newestId}` },
+    );
+  }
+  return decision;
 }
 
 /**
