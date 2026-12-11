@@ -3,7 +3,7 @@ import type Stripe from "stripe";
 import { stripe, STRIPE_ENABLED } from "@/lib/stripe";
 import { db } from "@/lib/db";
 import { ensureSubscriptionFromCheckout } from "@/lib/billing";
-import { advanceDeliveryDate } from "@/lib/subscriptions";
+import { nextDeliveryAfterPayment, deliveryLockAt } from "@/lib/subscriptions";
 import { sendSubscriptionReceipt, sendPaymentFailed, sendKitchenBillingPaymentFailed } from "@/lib/email";
 import { isTierKey } from "@/lib/tiers";
 import { tierFromPriceId, type BillingStatus } from "@/lib/kitchen-billing";
@@ -101,13 +101,21 @@ export async function POST(req: NextRequest) {
               include: { customer: true, plan: true },
             });
             if (sub && sub.status !== "canceled") {
-              const business = await db.business.findUnique({ where: { id: sub.businessId } });
-              const nextDate = advanceDeliveryDate(
-                sub.nextDeliveryDate ?? new Date(),
-                sub.frequency as "weekly" | "biweekly",
-              );
-              await db.subscription.update({ where: { id: sub.id }, data: { nextDeliveryDate: nextDate } });
-              if (sub.customer?.email && business) {
+              const business = await db.business.findUnique({ where: { id: sub.businessId }, include: { settings: { select: { cutoff: true, timezone: true } } } });
+              // A payment moves the schedule on only once the delivery it follows
+              // is locked. If the next delivery is still open (the customer
+              // skipped ahead, came back from a pause, or moved their day) this
+              // payment is for that delivery and the date stays where it is.
+              const rule = business?.settings ? { cutoff: business.settings.cutoff, timezone: business.settings.timezone } : null;
+              const { date: nextDate, advanced } = nextDeliveryAfterPayment({
+                now: new Date(),
+                nextDeliveryDate: sub.nextDeliveryDate ?? new Date(),
+                frequency: sub.frequency as "weekly" | "biweekly",
+                lockAt: (d) => deliveryLockAt(d, rule),
+              });
+              if (advanced) await db.subscription.update({ where: { id: sub.id }, data: { nextDeliveryDate: nextDate } });
+              // No receipt for a $0 cycle (a skipped delivery's credit covered it).
+              if (sub.customer?.email && business && (invoice.amount_paid ?? 0) > 0) {
                 await sendSubscriptionReceipt({
                   businessId: sub.businessId,
                   to: sub.customer.email,
@@ -116,6 +124,7 @@ export async function POST(req: NextRequest) {
                   planName: sub.plan.name,
                   amountCents: invoice.amount_paid ?? 0,
                   nextDeliveryLabel: nextDate.toLocaleDateString("en-US", {
+                    timeZone: business.settings?.timezone || "America/Toronto",
                     weekday: "short",
                     month: "short",
                     day: "numeric",

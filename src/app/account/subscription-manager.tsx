@@ -147,7 +147,7 @@ export function SubscriptionManager({
 
   const flash = (r: { ok: boolean; message: string }) => {
     setToast(r);
-    setTimeout(() => setToast(null), 3000);
+    setTimeout(() => setToast(null), 6000); // long enough to read a skip's credit
   };
 
   const run = (fn: () => Promise<{ ok: boolean; message: string }>) =>
@@ -299,7 +299,7 @@ export function SubscriptionManager({
             disabled={pending || !canModify}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12.5px] font-medium border disabled:opacity-50"
             style={{ borderColor: "var(--line)", color: "var(--ink)" }}
-            title={canModify ? "Skip the next delivery" : "Locked — past the cut-off or paused"}
+            title={canModify ? "Skip the next delivery. You are not charged for it: that payment comes off your next bill." : "Locked — past the cut-off or paused"}
           >
             {canModify ? <SkipForward size={14} /> : <Lock size={13} />} Skip next
           </button>

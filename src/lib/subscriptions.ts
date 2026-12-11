@@ -67,3 +67,58 @@ export function canPause(status: SubStatus): boolean {
 export function canResume(status: SubStatus): boolean {
   return status === "paused";
 }
+
+/* ------------------------ payments ↔ deliveries ------------------------ */
+//
+// One plan payment covers one delivery cycle. The schedule and the billing run
+// on different clocks (Stripe bills every 7/14 days from sign-up; deliveries
+// lock at the kitchen's weekly cut-off), so the rule that keeps them in step is:
+//
+//   a payment moves the schedule on ONLY once the delivery it follows is locked.
+//
+// If the next delivery is still open when a payment clears (the customer
+// skipped ahead, resumed from a pause, or moved their day), that payment is for
+// the delivery still to come and the date stays put. Advancing blindly on every
+// payment (the old behaviour) left a skipped or paused subscriber permanently
+// one cycle ahead of the cut-off: charged every week, never cooked for.
+
+/** Where the next delivery sits after a plan payment clears. */
+export function nextDeliveryAfterPayment(opts: {
+  now: Date;
+  nextDeliveryDate: Date;
+  frequency: Frequency;
+  /** When picks for a delivery lock (the kitchen's cut-off). */
+  lockAt: (deliveryDate: Date) => Date;
+}): { date: Date; advanced: boolean } {
+  const { now, frequency, lockAt } = opts;
+  let date = opts.nextDeliveryDate;
+  if (lockAt(date).getTime() > now.getTime()) return { date, advanced: false };
+  date = advanceDeliveryDate(date, frequency);
+  // Never leave the schedule behind the calendar (a long-overdue payment that
+  // finally clears): step on until the date is in the future.
+  for (let i = 0; i < 104 && date.getTime() < now.getTime(); i++) date = advanceDeliveryDate(date, frequency);
+  return { date, advanced: true };
+}
+
+/**
+ * Does the next delivery need re-anchoring to the calendar? True once its
+ * cut-off has passed (or the date itself is behind us) — what a subscription
+ * looks like when it comes back from a pause.
+ */
+export function scheduleIsStale(now: Date, nextDeliveryDate: Date | null, lockAt: (deliveryDate: Date) => Date): boolean {
+  if (!nextDeliveryDate) return false;
+  return lockAt(nextDeliveryDate).getTime() <= now.getTime();
+}
+
+/**
+ * What one billing period of a plan costs: every recurring line on the Stripe
+ * subscription (the plan, plus the delivery fee when the kitchen runs zones).
+ * This is the credit a customer gets for skipping a delivery.
+ */
+export function skipCreditCents(items: readonly { unitAmountCents: number | null | undefined; quantity: number | null | undefined }[]): number {
+  return items.reduce((sum, it) => {
+    const unit = Math.max(0, Math.floor(it.unitAmountCents ?? 0));
+    const qty = Math.max(0, Math.floor(it.quantity ?? 1));
+    return sum + unit * qty;
+  }, 0);
+}

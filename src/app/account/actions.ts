@@ -9,11 +9,14 @@ import { zoneForPostal, zoneDays, kitchenDaysWithZones, type ZoneLike } from "@/
 import { rezoneCustomerSubscriptions } from "@/lib/subscription-zone";
 import { stripe, STRIPE_ENABLED } from "@/lib/stripe";
 import { getCustomerContext } from "@/lib/customer-auth";
-import { advanceDeliveryDate, canModifyNextDelivery, canPause, canResume, type CutoffRule } from "@/lib/subscriptions";
+import { advanceDeliveryDate, canModifyNextDelivery, canPause, canResume, deliveryLockAt, scheduleIsStale, type CutoffRule } from "@/lib/subscriptions";
+import { creditSkippedCycle } from "@/lib/subscription-skip-credit";
+import { formatCents } from "@/lib/money";
 import {
   currentCycleDeliveries,
   upcomingDeliveries,
   nextCutoffAt,
+  dayBeforeWeekOf,
   DEFAULT_TIMEZONE,
 } from "@/lib/cutoff";
 import { enabledDeliveryDays, sanitizePreferredDays } from "@/lib/delivery-days";
@@ -75,10 +78,45 @@ export async function resumeSubscription(subscriptionId: string): Promise<SubAct
   if (!canResume(owned.sub.status as "active" | "paused" | "canceled"))
     return { ok: false, message: "This subscription isn't paused." };
 
-  await db.subscription.update({ where: { id: subscriptionId }, data: { status: "active" } });
-  await syncStripe(owned.sub.stripeSubscriptionId, "resume");
+  // While paused the calendar moved on but the schedule didn't. If the next
+  // delivery's cut-off has already passed, re-anchor to the soonest delivery the
+  // customer can still pick for (as at sign-up) and bring their picks along.
+  const { sub } = owned;
+  const realigned = await soonestOpenDelivery(sub);
+  await db.$transaction(async (tx) => {
+    await tx.subscription.update({ where: { id: subscriptionId }, data: { status: "active", ...(realigned ? { nextDeliveryDate: realigned } : {}) } });
+    if (realigned && sub.nextDeliveryDate && realigned.getTime() !== sub.nextDeliveryDate.getTime()) {
+      const taken = await tx.subscriptionSelection.findUnique({ where: { subscriptionId_deliveryDate: { subscriptionId, deliveryDate: realigned } }, select: { id: true } });
+      if (!taken) await tx.subscriptionSelection.updateMany({ where: { subscriptionId, deliveryDate: sub.nextDeliveryDate }, data: { deliveryDate: realigned } });
+    }
+  });
+  await syncStripe(sub.stripeSubscriptionId, "resume");
   revalidatePath("/store/[slug]/account", "page");
   return { ok: true, message: "Subscription resumed." };
+}
+
+/**
+ * For a subscription whose next delivery is already locked or behind us: the
+ * soonest delivery on its chosen days after the kitchen's next cut-off. Null
+ * when the current date is still open (nothing to fix).
+ */
+async function soonestOpenDelivery(sub: { businessId: string; customerId: string; nextDeliveryDate: Date | null; preferredDeliveryDays: string[]; postalCode: string | null; frequency: string }): Promise<Date | null> {
+  const [settings, addr, zoneRows] = await Promise.all([
+    db.businessSettings.findUnique({ where: { businessId: sub.businessId }, select: { cutoff: true, timezone: true, deliveryDays: true } }),
+    db.address.findFirst({ where: { customerId: sub.customerId }, orderBy: { id: "asc" }, select: { postalCode: true } }),
+    db.deliveryZone.findMany({ where: { businessId: sub.businessId, active: true } }),
+  ]);
+  const rule = settings ? { cutoff: settings.cutoff, timezone: settings.timezone } : null;
+  const now = new Date();
+  if (!scheduleIsStale(now, sub.nextDeliveryDate, (d) => deliveryLockAt(d, rule))) return null;
+  const tz = settings?.timezone || DEFAULT_TIMEZONE;
+  const zones: ZoneLike[] = zoneRows.map((z) => ({ ...z, deliveryDays: (z.deliveryDays ?? {}) as Record<string, boolean> }));
+  const zone = zoneForPostal(sub.postalCode ?? addr?.postalCode, zones);
+  const enabled = enabledDeliveryDays(zoneDays(zone, kitchenDaysWithZones((settings?.deliveryDays ?? {}) as Record<string, boolean>, zones)));
+  const chosen = sanitizePreferredDays(sub.preferredDeliveryDays, enabled);
+  const days = chosen.length ? chosen : enabled;
+  const anchor = (settings ? nextCutoffAt(settings.cutoff, tz, now) : null) ?? now;
+  return upcomingDeliveries(days, anchor, tz, 1, sub.frequency === "biweekly" ? "biweekly" : "weekly")[0] ?? null;
 }
 
 export async function cancelSubscription(subscriptionId: string): Promise<SubActionResult> {
@@ -112,6 +150,12 @@ export async function skipNextDelivery(subscriptionId: string): Promise<SubActio
   const current = sub.nextDeliveryDate!;
   const next = advanceDeliveryDate(current, sub.frequency as "weekly" | "biweekly");
 
+  // A skipped delivery is a skipped payment: credit one billing period before
+  // touching the schedule. If Stripe can't take the credit, nothing changes, so
+  // a customer is never skipped and still charged.
+  const credit = await creditSkippedCycle({ subscriptionId, stripeSubscriptionId: sub.stripeSubscriptionId, deliveryDate: current });
+  if (!credit.ok) return { ok: false, message: "We couldn't skip this delivery just now. Nothing was changed. Please try again." };
+
   // Advance the cycle and carry the meal selection forward to the new date.
   await db.$transaction([
     db.subscription.update({ where: { id: subscriptionId }, data: { nextDeliveryDate: next } }),
@@ -122,7 +166,7 @@ export async function skipNextDelivery(subscriptionId: string): Promise<SubActio
   ]);
 
   revalidatePath("/store/[slug]/account", "page");
-  return { ok: true, message: "Next delivery skipped." };
+  return { ok: true, message: credit.cents > 0 ? `Next delivery skipped. ${formatCents(credit.cents)} comes off your next payment.` : "Next delivery skipped." };
 }
 
 const UpdateSelectionInput = z.object({
@@ -275,9 +319,13 @@ export async function updateDeliveryDays(input: {
   }
 
   // Realign the next delivery to the soonest chosen day, after the next cut-off.
-  const anchor = (settings ? nextCutoffAt(settings.cutoff, tz) : null) ?? new Date();
-  const soonest = upcomingDeliveries(chosen, anchor, tz, 1, sub.frequency as "weekly" | "biweekly")[0];
+  // ...but never earlier than the week of the current next delivery: a customer
+  // who skipped ahead (and was credited for it) stays skipped when they change day.
   const oldDate = sub.nextDeliveryDate;
+  const cutoffAnchor = (settings ? nextCutoffAt(settings.cutoff, tz) : null) ?? new Date();
+  const weekFloor = oldDate ? dayBeforeWeekOf(oldDate, tz) : null;
+  const anchor = weekFloor && weekFloor.getTime() > cutoffAnchor.getTime() ? weekFloor : cutoffAnchor;
+  const soonest = upcomingDeliveries(chosen, anchor, tz, 1, sub.frequency as "weekly" | "biweekly")[0];
   const newDate = soonest ?? oldDate;
 
   await db.$transaction(async (tx) => {

@@ -163,6 +163,17 @@ export function currentCycleDeliveries(
   return out.length ? out : [nextDeliveryDate];
 }
 
+/**
+ * The Saturday (noon, kitchen time) just before the Sun-anchored week that
+ * `date` falls in. Passing it to `upcomingDeliveries` as `after` gives the
+ * chosen days from that week onward — used so a change of delivery day never
+ * pulls a subscriber back into a week they have already skipped.
+ */
+export function dayBeforeWeekOf(date: Date, tz: string): Date {
+  const p = partsInTz(date, tz);
+  return zonedWallTimeToUtc(p.year, p.month, p.day - p.weekday - 1, 12, 0, tz);
+}
+
 /** Format a date as e.g. "Sunday, Aug 30" in the given timezone. */
 export function formatDeliveryLabel(d: Date, tz: string): string {
   return new Intl.DateTimeFormat("en-US", {
