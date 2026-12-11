@@ -28,18 +28,6 @@ export function planChange(o: { oldChargeCents: number; newChargeCents: number; 
   };
 }
 
-/**
- * A plan is being cancelled while the difference for a bigger box is still
- * waiting on the customer's balance (it would have ridden the next payment,
- * which now never comes). Collect it on the final invoice if that bigger box
- * was made; forgive it if the plan ended before the box was made. Anything
- * else on the balance (a credit, or a mix with a skip credit) is left alone.
- */
-export function planDebitAtCancel(o: { balanceCents: number; onlyPlanChanges: boolean; deliveryMade: boolean }): "collect" | "forgive" | "leave" {
-  if (!(o.balanceCents > 0) || !o.onlyPlanChanges) return "leave";
-  return o.deliveryMade ? "collect" : "forgive";
-}
-
 const money = (cents: number) => `$${(Math.abs(cents) / 100).toFixed(2)}`;
 
 /** The short explanation shown before the customer confirms, one sentence per line. */

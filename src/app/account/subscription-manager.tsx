@@ -24,6 +24,7 @@ import {
   resumeSubscription,
   skipNextDelivery,
   cancelSubscription,
+  previewCancel,
   updateSelection,
   updateDeliveryDays,
 } from "./actions";
@@ -220,6 +221,16 @@ export function SubscriptionManager({
     startTransition(async () => flash(await updateDeliveryDays({ subscriptionId, days: dayPick })));
 
   const paused = status === "paused";
+
+  // Cancel: ask the server what a cancel would do, show it, then confirm.
+  const [cancelBox, setCancelBox] = useState<{ lines: string[] | null; error: string | null } | null>(null);
+  const openCancel = () => {
+    setCancelBox({ lines: null, error: null });
+    startTransition(async () => {
+      const r = await previewCancel(subscriptionId);
+      setCancelBox(r.ok ? { lines: r.lines, error: null } : { lines: null, error: r.message });
+    });
+  };
 
   return (
     <div className="space-y-4">
@@ -625,23 +636,69 @@ export function SubscriptionManager({
         </div>
       )}
 
-      {/* Cancel */}
-      {status !== "canceled" && (
+      {/* Cancel: shows what still comes and what is charged before anything changes */}
+      {status !== "canceled" && !cancelBox && (
         <div className="flex items-center justify-between gap-3 flex-wrap px-1 pt-1">
           <span className="text-[12px]" style={{ color: "var(--muted)" }}>
             Need to stop your plan?
           </span>
           <button
-            onClick={() => {
-              if (window.confirm("Cancel your subscription? You can start a new one anytime."))
-                run(() => cancelSubscription(subscriptionId));
-            }}
+            onClick={openCancel}
             disabled={pending}
             className="px-3.5 py-2 rounded-lg text-[12.5px] font-medium border disabled:opacity-50"
             style={{ color: "var(--clay)", borderColor: "var(--clay)", background: "transparent" }}
           >
             Cancel subscription
           </button>
+        </div>
+      )}
+      {status !== "canceled" && cancelBox && (
+        <div className="rounded-xl border p-5" style={{ ...cardStyle, borderColor: "var(--clay)" }} role="alertdialog" aria-label="Cancel your plan">
+          <div className="text-[14.5px] font-semibold" style={{ color: "var(--ink)" }}>
+            Cancel your plan?
+          </div>
+          {!cancelBox.lines && !cancelBox.error && (
+            <div className="mt-2 text-[12.5px]" style={{ color: "var(--muted)" }}>
+              Checking your plan…
+            </div>
+          )}
+          {cancelBox.error && (
+            <div className="mt-2 text-[12.5px]" style={{ color: "var(--clay)" }} role="alert">
+              {cancelBox.error}
+            </div>
+          )}
+          {cancelBox.lines && (
+            <ul className="mt-2 space-y-1.5 text-[13px]" style={{ color: "var(--ink-soft)" }}>
+              {cancelBox.lines.map((l) => (
+                <li key={l}>{l}</li>
+              ))}
+              <li style={{ color: "var(--muted)" }}>You can start a new plan anytime.</li>
+            </ul>
+          )}
+          <div className="mt-3 flex items-center gap-2 flex-wrap">
+            <button
+              onClick={() =>
+                startTransition(async () => {
+                  const r = await cancelSubscription(subscriptionId);
+                  setCancelBox(null);
+                  flash(r);
+                })
+              }
+              disabled={pending || !cancelBox.lines}
+              className="px-3.5 py-2 rounded-lg text-[13px] font-medium disabled:opacity-50"
+              style={{ background: "var(--clay)", color: "#fff" }}
+            >
+              {pending && cancelBox.lines ? "Cancelling…" : "Cancel my plan"}
+            </button>
+            <button
+              onClick={() => setCancelBox(null)}
+              disabled={pending}
+              className="px-3.5 py-2 rounded-lg text-[13px] font-medium border disabled:opacity-60"
+              style={{ borderColor: "var(--line)", color: "var(--ink)" }}
+            >
+              Keep my plan
+            </button>
+          </div>
         </div>
       )}
     </div>

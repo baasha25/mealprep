@@ -11,12 +11,14 @@ import { stripe, STRIPE_ENABLED } from "@/lib/stripe";
 import { getCustomerContext } from "@/lib/customer-auth";
 import { advanceDeliveryDate, canModifyNextDelivery, canPause, canResume, deliveryLockAt, scheduleIsStale, type CutoffRule } from "@/lib/subscriptions";
 import { creditSkippedCycle } from "@/lib/subscription-skip-credit";
-import { recoverLostExtras, cancelPlanCollectingExtras } from "@/lib/subscription-extras-recovery";
+import { recoverLostExtras } from "@/lib/subscription-extras-recovery";
 import { formatCents } from "@/lib/money";
 import { subscriptionWeeklyCharge } from "@/lib/subscription-orders";
 import { planChange, planChangeSummary } from "@/lib/plan-change";
 import { stripePlanLine, applyStripePlanChange, balanceIsOnlyPlanChanges, type StripePlanLine } from "@/lib/plan-change-run";
 import { nounsFor } from "@/lib/nouns";
+import { cancelSummary } from "@/lib/cancel-final-delivery";
+import { planCancel, cancelForCustomer } from "@/lib/cancel-final-delivery-run";
 import {
   currentCycleDeliveries,
   upcomingDeliveries,
@@ -29,16 +31,12 @@ import { enabledDeliveryDays, sanitizePreferredDays } from "@/lib/delivery-days"
 /** Best-effort sync of a subscription state change to Stripe (never throws). */
 async function syncStripe(
   stripeSubscriptionId: string | null,
-  action: "pause" | "resume" | "cancel",
+  action: "pause" | "resume",
   subscriptionId?: string,
 ): Promise<void> {
   if (!STRIPE_ENABLED || !stripeSubscriptionId) return;
   try {
-    if (action === "cancel") {
-      // One final invoice for extras already delivered but not yet billed.
-      if (subscriptionId) await cancelPlanCollectingExtras({ subscriptionId, stripeSubscriptionId });
-      else await stripe.subscriptions.cancel(stripeSubscriptionId);
-    } else if (action === "pause") {
+    if (action === "pause") {
       await stripe.subscriptions.update(stripeSubscriptionId, {
         pause_collection: { behavior: "void" },
       });
@@ -130,15 +128,60 @@ async function soonestOpenDelivery(sub: { businessId: string; customerId: string
   return upcomingDeliveries(days, anchor, tz, 1, sub.frequency === "biweekly" ? "biweekly" : "weekly")[0] ?? null;
 }
 
+/** Kitchens whose plans aren't billed through Stripe here (the demo sandbox, local development). */
+async function plansNotBilled(businessId: string): Promise<boolean> {
+  if (!STRIPE_ENABLED) return true;
+  const b = await db.business.findUnique({ where: { id: businessId }, select: { isDemo: true } });
+  return Boolean(b?.isDemo);
+}
+
+const CANCEL_CHECK_FAILED = "We couldn't check your plan just now. Nothing was changed. Please try again.";
+
+export type CancelPreview = { ok: true; lines: string[] } | { ok: false; message: string };
+
+/** What cancelling now would do: which paid-for delivery still comes, and what is charged. Changes nothing. */
+export async function previewCancel(subscriptionId: string): Promise<CancelPreview> {
+  const owned = await loadOwnedSubscription(subscriptionId);
+  if (!owned) return { ok: false, message: "Subscription not found." };
+  const { sub } = owned;
+  if (sub.status === "canceled") return { ok: false, message: "This subscription is already canceled." };
+  try {
+    const [plan, settings] = await Promise.all([
+      planCancel(sub, { noBilling: await plansNotBilled(sub.businessId) }),
+      db.businessSettings.findUnique({ where: { businessId: sub.businessId }, select: { itemNoun: true } }),
+    ]);
+    return { ok: true, lines: cancelSummary({ finalLabels: plan.finalLabels, lockedLabels: plan.lockedLabels, pickedMeals: plan.pickedMeals, extrasCents: plan.extrasCents, noun: nounsFor(settings?.itemNoun) }) };
+  } catch (err) {
+    console.error(`[cancel] preview failed for ${subscriptionId}:`, err);
+    return { ok: false, message: CANCEL_CHECK_FAILED };
+  }
+}
+
+/**
+ * Cancel the plan. A delivery the customer has already paid for is still made
+ * (now, ahead of its cut-off, with the meals they picked) and the plan ends
+ * after it; nothing more is charged except extras in that last box.
+ */
 export async function cancelSubscription(subscriptionId: string): Promise<SubActionResult> {
   const owned = await loadOwnedSubscription(subscriptionId);
   if (!owned) return { ok: false, message: "Subscription not found." };
-  if (owned.sub.status === "canceled")
+  const { sub } = owned;
+  if (sub.status === "canceled")
     return { ok: false, message: "This subscription is already canceled." };
 
-  await db.subscription.update({ where: { id: subscriptionId }, data: { status: "canceled" } });
-  await syncStripe(owned.sub.stripeSubscriptionId, "cancel", subscriptionId);
+  const done = await cancelForCustomer(sub, { noBilling: await plansNotBilled(sub.businessId) });
+  if (!done.ok) return { ok: false, message: CANCEL_CHECK_FAILED };
+  const { plan, made } = done;
   revalidatePath("/store/[slug]/account", "page");
+
+  if (plan.finalDates.length && made === 0) {
+    console.error(`[cancel] ${subscriptionId}: a paid-for delivery could not be made (${plan.finalLabels.join(", ")})`);
+    return { ok: true, message: "Your plan is cancelled. We couldn't set up your paid-for delivery automatically, so please contact the kitchen about it." };
+  }
+  if (made > 0) {
+    const labels = plan.finalLabels.length > 1 ? `${plan.finalLabels.slice(0, -1).join(", ")} and ${plan.finalLabels[plan.finalLabels.length - 1]}` : plan.finalLabels[0];
+    return { ok: true, message: `Your plan is cancelled. Your ${labels} ${plan.finalLabels.length > 1 ? "deliveries" : "delivery"} will still come.` };
+  }
   return { ok: true, message: "Your subscription has been canceled." };
 }
 

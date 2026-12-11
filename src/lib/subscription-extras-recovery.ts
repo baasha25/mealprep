@@ -17,7 +17,7 @@
 
 import type Stripe from "stripe";
 import { stripe, STRIPE_ENABLED, PLATFORM_CURRENCY } from "@/lib/stripe";
-import { settlePlanChangeDebitBeforeCancel } from "@/lib/plan-change-run";
+import { settleBalanceBeforeCancel } from "@/lib/cancel-balance";
 
 /**
  * Did this order's extras go uncollected? True when the invoice item no longer
@@ -99,10 +99,10 @@ export async function recoverLostExtras(subscriptionId: string, opts: { exceptOr
  * Cancel a plan in Stripe and collect what is still owed. Un-pauses first (a
  * paused plan's final invoice would be voided), drops pending extras for
  * deliveries that are being cancelled with it, puts back any extras a pause
- * swallowed, settles a bigger-plan difference, then cancels with one final invoice. With nothing owed, Stripe
+ * swallowed, settles the customer's balance, then cancels with one final invoice. With nothing owed, Stripe
  * raises no invoice. Throws only if the cancel itself fails.
  */
-export async function cancelPlanCollectingExtras(opts: { subscriptionId: string; stripeSubscriptionId: string; cancelledOrderIds?: readonly string[] }): Promise<void> {
+export async function cancelPlanCollectingExtras(opts: { subscriptionId: string; stripeSubscriptionId: string; cancelledOrderIds?: readonly string[]; /** The customer cancelled (their paid-for delivery still goes out), not the kitchen. */ customerCancel?: boolean }): Promise<void> {
   const id = opts.stripeSubscriptionId;
   try {
     const s = await stripe.subscriptions.retrieve(id);
@@ -119,8 +119,9 @@ export async function cancelPlanCollectingExtras(opts: { subscriptionId: string;
     }
   }
   await recoverLostExtras(opts.subscriptionId, { exceptOrderIds: opts.cancelledOrderIds }).catch((err) => console.error("[extras] recovery before cancel failed:", err));
-  // A bigger-plan difference still waiting on the next payment: onto the final
-  // invoice if that bigger box was made, cleared if it never was.
-  await settlePlanChangeDebitBeforeCancel(opts).catch((err) => console.error("[plan-change] settling the difference before cancel failed:", err));
+  // Amounts waiting on the next plan payment (which a cancel removes): a
+  // bigger-plan difference goes onto the final invoice if that bigger box was
+  // made; a skip credit is cleared when the customer cancels.
+  await settleBalanceBeforeCancel(opts).catch((err) => console.error("[cancel] settling the balance before cancel failed:", err));
   await stripe.subscriptions.cancel(id, { invoice_now: true });
 }

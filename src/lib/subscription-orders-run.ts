@@ -14,8 +14,14 @@ export type MaterializeSummary = { scanned: number; created: number; chefChoice:
  * Create the orders for every subscription delivery whose cut-off has passed.
  * Safe to run any time (idempotent per subscription + delivery date). Pass a
  * businessId to limit the scan to one kitchen (the lazy page-load trigger).
+ *
+ * A customer cancelling their plan passes their subscriptionId, and in
+ * `forceDates` the deliveries they have already paid for: those are made now,
+ * before their cut-off, so the last box still goes out (cancel-final-delivery.ts).
+ * A forced delivery with no picks always gets a chef's-choice box, whatever the
+ * kitchen's no-pick setting, because it is paid for and there is no next week.
  */
-export async function materializeSubscriptionOrders(opts: { now?: Date; businessId?: string } = {}): Promise<MaterializeSummary> {
+export async function materializeSubscriptionOrders(opts: { now?: Date; businessId?: string; subscriptionId?: string; forceDates?: readonly Date[] } = {}): Promise<MaterializeSummary> {
   const now = opts.now ?? new Date();
   // Lazy imports keep this module cheap to load from pages that rarely need it.
   const { db } = await import("@/lib/db");
@@ -65,7 +71,9 @@ export async function materializeSubscriptionOrders(opts: { now?: Date; business
   const historyFrom = new Date(now.getTime() - 90 * 86_400_000); // auto-pick draws from this window
 
   const subs = await db.subscription.findMany({
-    where: { status: "active", nextDeliveryDate: { not: null }, ...(opts.businessId ? { businessId: opts.businessId } : {}) },
+    where: opts.subscriptionId
+      ? { id: opts.subscriptionId, status: opts.forceDates?.length ? { in: ["active", "paused"] } : "active", nextDeliveryDate: { not: null } }
+      : { status: "active", nextDeliveryDate: { not: null }, ...(opts.businessId ? { businessId: opts.businessId } : {}) },
     include: {
       plan: { select: { mealsPerWeek: true, perMealPriceCents: true } },
       customer: { select: { id: true, name: true, email: true, stripeCustomerId: true, addresses: { orderBy: { id: "asc" }, take: 1 } } },
@@ -145,14 +153,25 @@ export async function materializeSubscriptionOrders(opts: { now?: Date; business
       const chosen = sanitizePreferredDays(sub.preferredDeliveryDays, enabled);
       const days = chosen.length ? chosen : enabled;
       const cycle = currentCycleDeliveries(days, sub.nextDeliveryDate, ctx.tz);
-      const due = dueDeliveryDates({
-        now,
-        nextDeliveryDate: sub.nextDeliveryDate,
-        chosenDays: days,
-        tz: ctx.tz,
-        existing: sub.orders.map((o) => o.deliveryDate).filter((d): d is Date => Boolean(d)),
-        lockAt: (d) => deliveryLockAt(d, { cutoff: ctx.cutoff, timezone: ctx.tz }),
-      });
+      const existing = sub.orders.map((o) => o.deliveryDate).filter((d): d is Date => Boolean(d));
+      const locked =
+        sub.status === "active"
+          ? dueDeliveryDates({
+              now,
+              nextDeliveryDate: sub.nextDeliveryDate,
+              chosenDays: days,
+              tz: ctx.tz,
+              existing,
+              lockAt: (d) => deliveryLockAt(d, { cutoff: ctx.cutoff, timezone: ctx.tz }),
+            })
+          : [];
+      // Paid-for deliveries of a plan being cancelled: made now, ahead of their cut-off.
+      const forced = new Set(
+        (opts.forceDates ?? [])
+          .map((d) => d.getTime())
+          .filter((t) => cycle.some((c) => c.getTime() === t) && !existing.some((e) => e.getTime() === t)),
+      );
+      const due = [...locked, ...cycle.filter((c) => forced.has(c.getTime()) && !locked.some((l) => l.getTime() === c.getTime()))].sort((a, b) => a.getTime() - b.getTime());
       if (!due.length) continue;
       const feeDate = cycle[0]?.getTime();
 
@@ -163,7 +182,7 @@ export async function materializeSubscriptionOrders(opts: { now?: Date; business
           .map((i) => ({ mealId: i.mealId, qty: i.qty, optionsSnapshot: i.optionsSnapshot ?? undefined, optionsKey: i.optionsKey }));
         let chef = false;
         if (!items.length) {
-          if (ctx.noPick === "skip") {
+          if (ctx.noPick === "skip" && !forced.has(date.getTime())) {
             summary.skippedNoPick++;
             continue;
           }
@@ -273,6 +292,7 @@ export async function materializeSubscriptionOrders(opts: { now?: Date; business
     }
   }
 
+  if (opts.subscriptionId) return summary; // one subscriber's cancel: no kitchen-wide sweep
   // Retry extras that didn't bill (Stripe hiccup) on recent subscription orders.
   const unbilled = await db.order.findMany({
     where: { type: "subscription", extrasCents: { gt: 0 }, stripeInvoiceItemId: null, createdAt: { gte: fortnightAgo }, ...(opts.businessId ? { businessId: opts.businessId } : {}) },
