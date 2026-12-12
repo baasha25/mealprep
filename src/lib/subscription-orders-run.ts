@@ -308,8 +308,33 @@ export async function materializeSubscriptionOrders(opts: { now?: Date; business
           lockAt: (d) => deliveryLockAt(d, { cutoff: ctx.cutoff, timezone: ctx.tz }),
         })
       ) {
-        const credited = await creditNoPickSkip({ id: sub.id, businessId: sub.businessId, stripeSubscriptionId: sub.stripeSubscriptionId }, cycle[0]);
-        if (credited === "credited") summary.noPickCredited++;
+        const credit = await creditNoPickSkip({ id: sub.id, businessId: sub.businessId, stripeSubscriptionId: sub.stripeSubscriptionId }, cycle[0]);
+        if (credit.outcome === "credited") {
+          summary.noPickCredited++;
+          // Tell them once: skipped, and not charged for it.
+          if (sub.customer?.email) {
+            try {
+              const biz = await db.business.findUnique({ where: { id: sub.businessId }, select: { name: true, slug: true, brandColor: true, customDomain: true } });
+              if (biz) {
+                const { publicStoreUrls } = await import("@/lib/storefront");
+                const { sendNoPickSkipped } = await import("@/lib/email");
+                await sendNoPickSkipped({
+                  to: sub.customer.email,
+                  customerName: sub.customer.name,
+                  businessName: biz.name,
+                  businessId: sub.businessId,
+                  brandColor: biz.brandColor,
+                  deliveryLabel: cycle[0].toLocaleDateString("en-US", { timeZone: ctx.tz, weekday: "long", month: "long", day: "numeric" }),
+                  creditCents: credit.cents,
+                  cutoffLabel: ctx.cutoff || null,
+                  accountUrl: (await publicStoreUrls(biz)).account,
+                });
+              }
+            } catch (err) {
+              console.error(`[subscription-orders] no-pick skip email failed for ${sub.id}:`, err);
+            }
+          }
+        }
       }
     } catch (err) {
       summary.errors++;

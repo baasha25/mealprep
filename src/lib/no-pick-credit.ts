@@ -43,7 +43,9 @@ export function skippedCycleWasPaid(o: { paidCycles: number; deliveredCycles: nu
   return o.paidCycles - o.deliveredCycles - Math.max(0, o.pendingSkipCredits) >= 1;
 }
 
-export type NoPickCreditResult = "credited" | "not_paid" | "already" | "no_billing" | "unsure" | "failed";
+export type NoPickCreditOutcome = "credited" | "not_paid" | "already" | "no_billing" | "unsure" | "failed";
+/** `cents` is what was credited (0 unless the outcome is "credited"). "credited" is reported exactly once, which is also when the customer is emailed. */
+export type NoPickCreditResult = { outcome: NoPickCreditOutcome; cents: number };
 
 const KIND = "no_pick_credit";
 
@@ -58,12 +60,19 @@ const KIND = "no_pick_credit";
  * balance we can't read with confidence ("unsure": tried again next run).
  */
 export async function creditNoPickSkip(sub: { id: string; businessId: string; stripeSubscriptionId: string | null }, cycleStart: Date): Promise<NoPickCreditResult> {
-  if (!STRIPE_ENABLED || !sub.stripeSubscriptionId) return "no_billing";
+  const out = (outcome: NoPickCreditOutcome, cents = 0): NoPickCreditResult => ({ outcome, cents });
+  if (!STRIPE_ENABLED || !sub.stripeSubscriptionId) return out("no_billing");
   const { db } = await import("@/lib/db");
   const forDate = cycleStart.toISOString().slice(0, 10);
   const done = await db.sentNotification.findUnique({ where: { type_targetId_forDate: { type: KIND, targetId: sub.id, forDate } }, select: { id: true } });
-  if (done) return "already";
-  const record = () => db.sentNotification.create({ data: { businessId: sub.businessId, type: KIND, targetId: sub.id, forDate } }).catch(() => undefined);
+  if (done) return out("already");
+  // True only for the run that wrote the record: two runs at the same moment
+  // can both reach Stripe (which gives one credit), but only one reports it.
+  const record = () =>
+    db.sentNotification
+      .create({ data: { businessId: sub.businessId, type: KIND, targetId: sub.id, forDate } })
+      .then(() => true)
+      .catch(() => false);
 
   try {
     const { paidCyclesFromStripe } = await import("@/lib/cancel-final-delivery-run");
@@ -73,12 +82,12 @@ export async function creditNoPickSkip(sub: { id: string; businessId: string; st
 
     const s = await stripe.subscriptions.retrieve(sub.stripeSubscriptionId, { expand: ["customer"] });
     const customer = s.customer;
-    if (typeof customer !== "object" || customer === null || !("balance" in customer)) return "failed";
+    if (typeof customer !== "object" || customer === null || !("balance" in customer)) return out("failed");
     const balanceCents = customer.balance ?? 0;
     let pendingSkipCredits = 0;
     if (balanceCents !== 0) {
       const chain = await balanceChain(customer.id, balanceCents);
-      if (!chain) return "unsure";
+      if (!chain) return out("unsure");
       pendingSkipCredits = chain.entries.filter((e) => e.kind === "skip_credit").length;
     }
     const [paidCycles, orders] = await Promise.all([
@@ -88,14 +97,13 @@ export async function creditNoPickSkip(sub: { id: string; businessId: string; st
     const deliveredCycles = countDeliveredCycles(orders.map((o) => o.deliveryDate!));
     if (!skippedCycleWasPaid({ paidCycles, deliveredCycles, pendingSkipCredits })) {
       await record();
-      return "not_paid";
+      return out("not_paid");
     }
     const credit = await creditSkippedCycle({ subscriptionId: sub.id, stripeSubscriptionId: sub.stripeSubscriptionId, deliveryDate: cycleStart });
-    if (!credit.ok) return "failed";
-    await record();
-    return "credited";
+    if (!credit.ok) return out("failed");
+    return (await record()) ? out("credited", credit.cents) : out("already");
   } catch (err) {
     console.error(`[no-pick-credit] subscription ${sub.id} (${forDate}) failed:`, err);
-    return "failed";
+    return out("failed");
   }
 }

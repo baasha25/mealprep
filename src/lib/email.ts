@@ -752,6 +752,41 @@ export async function sendCutoffReminder(opts: {
   });
 }
 
+/**
+ * A delivery was skipped because the subscriber picked nothing (the kitchen's
+ * "Skip them that week" setting, or nothing on the menu to auto-pick), and the
+ * payment for that week was credited. Sent once, when the credit is given.
+ */
+export async function sendNoPickSkipped(opts: {
+  to: string;
+  customerName: string;
+  businessName: string;
+  businessId?: string;
+  brandColor?: string;
+  /** e.g. "Friday, December 11" */
+  deliveryLabel: string;
+  creditCents: number;
+  /** The kitchen's weekly cut-off as they wrote it, e.g. "Sat 8:00 PM". */
+  cutoffLabel?: string | null;
+  accountUrl: string;
+}): Promise<void> {
+  const first = opts.customerName.trim().split(/\s+/)[0] || "there";
+  await send({
+    to: opts.to,
+    businessId: opts.businessId,
+    subject: `No charge for your skipped ${opts.deliveryLabel} delivery — ${opts.businessName}`,
+    businessName: opts.businessName,
+    brandColor: opts.brandColor,
+    heading: "This delivery was skipped",
+    subheading: `${escapeHtml(opts.deliveryLabel)} · ${formatCents(opts.creditCents)} credited`,
+    bodyHtml: `
+      <p style="margin:0 0 12px;color:${INK};font-size:14px;">Hi ${escapeHtml(first)}, no meals were picked for your ${escapeHtml(opts.deliveryLabel)} delivery before ordering closed, so ${escapeHtml(opts.businessName)} skipped it.</p>
+      <p style="margin:0 0 12px;color:${INK};font-size:14px;"><strong>You don't pay for a week you didn't get.</strong> ${formatCents(opts.creditCents)} has been credited and comes off your next plan payment.</p>
+      <p style="margin:0 0 16px;color:${SOFT};font-size:13px;">Your plan carries on as normal. To get your next delivery, pick your meals each week before ordering closes${opts.cutoffLabel ? ` (${escapeHtml(opts.cutoffLabel)})` : ""}. You can also pause or cancel anytime from your account.</p>
+      <a href="${opts.accountUrl}" style="display:inline-block;background:${opts.brandColor || "#2f4536"};color:#f4f2ec;text-decoration:none;font-size:14px;font-weight:500;padding:10px 18px;border-radius:8px;">Go to my account</a>`,
+  });
+}
+
 /** Reminder: today is this subscriber's delivery day. */
 export async function sendDeliveryDayReminder(opts: {
   to: string;
