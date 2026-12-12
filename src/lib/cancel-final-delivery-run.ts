@@ -8,7 +8,7 @@ import { currentCycleDeliveries, upcomingDeliveries, nextCutoffAt, DEFAULT_TIMEZ
 import { deliveryLockAt } from "@/lib/subscriptions";
 import { zoneForPostal, zoneDays, kitchenDaysWithZones, type ZoneLike } from "@/lib/zones";
 import { enabledDeliveryDays, sanitizePreferredDays } from "@/lib/delivery-days";
-import { dueDeliveryDates, extrasForDelivery, beyondPlanCents } from "@/lib/subscription-orders";
+import { dueDeliveryDates, extrasForDelivery, beyondPlanCents, parseNoPick } from "@/lib/subscription-orders";
 import { picksFromSnapshot, priceDeltaOf } from "@/lib/meal-options";
 import { countPaidCycles, countDeliveredCycles, finalDeliveryDates } from "@/lib/cancel-final-delivery";
 
@@ -75,7 +75,7 @@ export async function planCancel(sub: SubRow, opts: { noBilling: boolean; now?: 
   if (!sub.nextDeliveryDate || sub.status === "canceled") return empty;
 
   const [settings, addr, zoneRows, plan, orders] = await Promise.all([
-    db.businessSettings.findUnique({ where: { businessId: sub.businessId }, select: { cutoff: true, timezone: true, deliveryDays: true } }),
+    db.businessSettings.findUnique({ where: { businessId: sub.businessId }, select: { cutoff: true, timezone: true, deliveryDays: true, subNoPick: true } }),
     db.address.findFirst({ where: { customerId: sub.customerId }, orderBy: { id: "asc" }, select: { postalCode: true } }),
     db.deliveryZone.findMany({ where: { businessId: sub.businessId, active: true } }),
     db.plan.findUnique({ where: { id: sub.planId }, select: { mealsPerWeek: true, perMealPriceCents: true } }),
@@ -97,8 +97,15 @@ export async function planCancel(sub: SubRow, opts: { noBilling: boolean; now?: 
   const standing = orders.filter((o) => o.status !== "canceled" && o.status !== "refunded");
 
   const cycle = currentCycleDeliveries(days, sub.nextDeliveryDate, tz);
-  // Locked but not yet turned into an order (the hourly run does it): as good as made.
-  const pendingLocked = sub.status === "active" ? dueDeliveryDates({ now, nextDeliveryDate: sub.nextDeliveryDate, chosenDays: days, tz, existing: orders.map((o) => o.deliveryDate!), lockAt }) : [];
+  // Locked but not yet turned into an order (the hourly run does it): as good
+  // as made. Except a date with no picks at a kitchen that skips those: it will
+  // never be made, so the payment for it is still owed a delivery.
+  let pendingLocked = sub.status === "active" ? dueDeliveryDates({ now, nextDeliveryDate: sub.nextDeliveryDate, chosenDays: days, tz, existing: orders.map((o) => o.deliveryDate!), lockAt }) : [];
+  if (pendingLocked.length && parseNoPick(settings?.subNoPick) === "skip") {
+    const picked = await db.subscriptionSelection.findMany({ where: { subscriptionId: sub.id, deliveryDate: { in: pendingLocked }, items: { some: { meal: { active: true } } } }, select: { deliveryDate: true } });
+    const withPicks = new Set(picked.map((p) => p.deliveryDate.getTime()));
+    pendingLocked = pendingLocked.filter((d) => withPicks.has(d.getTime()));
+  }
   const pending = new Set(pendingLocked.map((d) => d.getTime()));
   const isOpen = (d: Date) => lockAt(d).getTime() > now.getTime() && !taken.has(d.getTime());
   const openCurrent = cycle.filter(isOpen);

@@ -112,7 +112,7 @@ const STEPS: Step[] = [
     points: [
       "Reminder emails, texts and phone notifications before the cut-off; picks lock when it passes",
       "Extras beyond the plan ride in the same box, billed on the next payment",
-      "No picks? Auto-picked from their history — or skipped, your call",
+      "No picks? Auto-picked from their history — or skipped and not charged, your call",
       "Cancel a subscriber or refund their last payment in one click — no Stripe dashboard",
     ],
     img: "/demo/subscriptions.png",

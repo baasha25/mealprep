@@ -6,9 +6,10 @@ import { currentCycleDeliveries, DEFAULT_TIMEZONE } from "@/lib/cutoff";
 import type { ZoneLike } from "@/lib/zones";
 import { deliveryLockAt } from "@/lib/subscriptions";
 import { mealOnDay, weekdayAbbr } from "@/lib/menu-days";
+import { noPickCreditDue, creditNoPickSkip } from "@/lib/no-pick-credit";
 import { dueDeliveryDates, autoPickItems, subscriptionOrderTotals, extrasForDelivery, beyondPlanCents, parseNoPick, type NoPickBehaviour, type PickItem } from "@/lib/subscription-orders";
 
-export type MaterializeSummary = { scanned: number; created: number; chefChoice: number; skippedNoPick: number; extrasBilled: number; errors: number };
+export type MaterializeSummary = { scanned: number; created: number; chefChoice: number; skippedNoPick: number; noPickCredited: number; extrasBilled: number; errors: number };
 
 /**
  * Create the orders for every subscription delivery whose cut-off has passed.
@@ -66,7 +67,7 @@ export async function materializeSubscriptionOrders(opts: { now?: Date; business
   const { zoneForPostal, zoneDays, kitchenDaysWithZones } = await import("@/lib/zones");
   const { picksFromSnapshot, nameWithOptions, priceDeltaOf } = await import("@/lib/meal-options");
 
-  const summary: MaterializeSummary = { scanned: 0, created: 0, chefChoice: 0, skippedNoPick: 0, extrasBilled: 0, errors: 0 };
+  const summary: MaterializeSummary = { scanned: 0, created: 0, chefChoice: 0, skippedNoPick: 0, noPickCredited: 0, extrasBilled: 0, errors: 0 };
   const fortnightAgo = new Date(now.getTime() - 14 * 86_400_000);
   const historyFrom = new Date(now.getTime() - 90 * 86_400_000); // auto-pick draws from this window
 
@@ -174,6 +175,8 @@ export async function materializeSubscriptionOrders(opts: { now?: Date; business
       const due = [...locked, ...cycle.filter((c) => forced.has(c.getTime()) && !locked.some((l) => l.getTime() === c.getTime()))].sort((a, b) => a.getTime() - b.getTime());
       if (!due.length) continue;
       const feeDate = cycle[0]?.getTime();
+      let skippedForNoPick = false;
+      const madeNow: Date[] = [];
 
       for (const date of due) {
         const sel = sub.selections.find((s) => s.deliveryDate.getTime() === date.getTime());
@@ -184,6 +187,7 @@ export async function materializeSubscriptionOrders(opts: { now?: Date; business
         if (!items.length) {
           if (ctx.noPick === "skip" && !forced.has(date.getTime())) {
             summary.skippedNoPick++;
+            skippedForNoPick = true;
             continue;
           }
           // Their history: everything they received (orders) plus picks not yet
@@ -207,6 +211,7 @@ export async function materializeSubscriptionOrders(opts: { now?: Date; business
           });
           if (!items.length) {
             summary.skippedNoPick++;
+            skippedForNoPick = true;
             continue;
           }
           chef = true;
@@ -273,6 +278,7 @@ export async function materializeSubscriptionOrders(opts: { now?: Date; business
             select: { id: true },
           });
           summary.created++;
+          madeNow.push(date);
           if (chef) summary.chefChoice++;
           if (extrasCents > 0) await billExtras({ id: order.id, extrasCount, extrasCents, deliveryDate: date, perMealCents: sub.plan.perMealPriceCents }, sub);
           try {
@@ -282,9 +288,28 @@ export async function materializeSubscriptionOrders(opts: { now?: Date; business
           }
         } catch (err) {
           // Unique (subscriptionId, deliveryDate): another run got there first.
-          if ((err as { code?: string })?.code === "P2002") continue;
+          if ((err as { code?: string })?.code === "P2002") {
+            madeNow.push(date);
+            continue;
+          }
           throw err;
         }
+      }
+
+      // A week skipped for no picks was still paid for (plans are paid a cycle
+      // ahead): credit that payment, once, like the customer's own Skip button.
+      if (
+        noPickCreditDue({
+          now,
+          skippedForNoPick,
+          cancelling: Boolean(opts.forceDates?.length),
+          cycle,
+          orderedDates: [...existing, ...madeNow],
+          lockAt: (d) => deliveryLockAt(d, { cutoff: ctx.cutoff, timezone: ctx.tz }),
+        })
+      ) {
+        const credited = await creditNoPickSkip({ id: sub.id, businessId: sub.businessId, stripeSubscriptionId: sub.stripeSubscriptionId }, cycle[0]);
+        if (credited === "credited") summary.noPickCredited++;
       }
     } catch (err) {
       summary.errors++;

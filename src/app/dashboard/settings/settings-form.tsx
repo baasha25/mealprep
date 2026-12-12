@@ -531,7 +531,7 @@ export function SettingsForm({ initial }: { initial: SettingsInitial }) {
               </label>
             </div>
             <p className="text-[11.5px] mt-1.5" style={{ color: "var(--muted)" }}>
-              Auto-pick builds a random mix of meals they&rsquo;ve had before (favourites come up more often), filling exactly their plan &mdash; never extras. A brand-new subscriber with no history gets your most-ordered meals. Either way, once a delivery&rsquo;s cut-off passes, picks are locked and each subscriber&rsquo;s meals become a paid order in Orders, Kitchen OS, Routes and Labels &mdash; grouped by zone.
+              If you skip them, that week&rsquo;s payment is credited: their next plan payment is $0, so nobody pays for a week they didn&rsquo;t get. Auto-pick builds a random mix of meals they&rsquo;ve had before (favourites come up more often), filling exactly their plan &mdash; never extras. A brand-new subscriber with no history gets your most-ordered meals. Either way, once a delivery&rsquo;s cut-off passes, picks are locked and each subscriber&rsquo;s meals become a paid order in Orders, Kitchen OS, Routes and Labels &mdash; grouped by zone.
             </p>
           </div>
         </div>
