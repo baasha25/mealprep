@@ -6,6 +6,7 @@ import { requireSuperAdmin } from "@/lib/admin";
 import { TIERS, type TierKey } from "@/lib/tiers";
 import { canRestartTrial, trialEndFrom, TRIAL_EMAIL_STEPS } from "@/lib/trial";
 import { canTakeDown } from "@/lib/take-down";
+import { canDeleteKitchen, typedNameMatches, kitchenDeleteFacts, deleteKitchenForGood } from "@/lib/delete-kitchen";
 
 /** Change a kitchen's PrepFlow plan tier (and sync its platform fee). Super-admin only. */
 export async function setBusinessTier(businessId: string, tier: TierKey): Promise<{ ok: boolean }> {
@@ -83,5 +84,30 @@ export async function restoreKitchen(businessId: string): Promise<{ ok: true } |
   await db.business.update({ where: { id: businessId }, data: { takenDownAt: null } });
   revalidatePath("/admin");
   revalidatePath(`/admin/${businessId}`);
+  return { ok: true };
+}
+
+/**
+ * Delete a taken-down kitchen and everything in it, for good (see
+ * src/lib/delete-kitchen.ts). The kitchen's name must be typed exactly.
+ * Refused when it has money records that have to be kept. Super-admin only.
+ */
+export async function deleteKitchen(businessId: string, typedName: string): Promise<{ ok: true } | { ok: false; message: string }> {
+  const admin = await requireSuperAdmin();
+  const biz = await db.business.findUnique({ where: { id: businessId }, select: { name: true, slug: true } });
+  const facts = biz ? await kitchenDeleteFacts(businessId) : null;
+  if (!biz || !facts) return { ok: false, message: "Kitchen not found." };
+  const check = canDeleteKitchen(facts);
+  if (!check.ok) return check;
+  if (!typedNameMatches(typedName, biz.name)) return { ok: false, message: "That doesn't match the kitchen's name." };
+
+  try {
+    await deleteKitchenForGood(businessId);
+  } catch (err) {
+    console.error(`[admin] delete kitchen ${businessId} failed:`, err);
+    return { ok: false, message: "Couldn't delete this kitchen. Nothing was removed." };
+  }
+  console.log(`[admin] kitchen deleted for good: "${biz.name}" (${businessId}, /${biz.slug ?? "-"}) by ${admin}`);
+  revalidatePath("/admin");
   return { ok: true };
 }

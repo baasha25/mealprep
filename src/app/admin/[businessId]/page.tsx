@@ -15,6 +15,8 @@ import { TierSelect } from "../tier-select";
 import { CompToggle } from "../comp-toggle";
 import { RestartTrial } from "../restart-trial";
 import { TakeDown } from "../take-down";
+import { DeleteKitchen } from "../delete-kitchen";
+import { canDeleteKitchen, kitchenDeleteFacts } from "@/lib/delete-kitchen";
 import { Badge } from "../badge";
 
 export const dynamic = "force-dynamic";
@@ -37,6 +39,9 @@ export default async function AdminKitchenPage({ params }: { params: Promise<{ b
     },
   });
   if (!biz) notFound();
+  // Only a taken-down kitchen can be deleted; work out whether this one may be.
+  const deleteFacts = biz.takenDownAt ? await kitchenDeleteFacts(biz.id) : null;
+  const deleteCheck = deleteFacts ? canDeleteKitchen(deleteFacts) : null;
 
   const now = new Date();
   const start = monthStart(now);
@@ -278,6 +283,15 @@ export default async function AdminKitchenPage({ params }: { params: Promise<{ b
           </div>
         </div>
       </div>
+
+      {biz.takenDownAt && deleteFacts && (
+        <DeleteKitchen
+          businessId={biz.id}
+          name={biz.name}
+          blocked={deleteCheck && !deleteCheck.ok ? deleteCheck.message : null}
+          counts={{ meals: biz._count.meals, plans: biz._count.plans, customers: biz._count.customers, orders: biz._count.orders }}
+        />
+      )}
 
       <p className="text-[11.5px] mt-4" style={{ color: "var(--muted)" }}>
         Sales exclude canceled and refunded orders. Comping gives free access — no charge, never locks — for founding customers or your own kitchen.
