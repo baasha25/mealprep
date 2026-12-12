@@ -76,7 +76,9 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
       feeBps,
       gmvAll: a.cents,
       lastOrder: a.last,
-      quiet: isQuiet(a.last, b.createdAt, now),
+      // A taken-down kitchen is parked: not a churn risk and not a sales call.
+      takenDown: Boolean(b.takenDownAt),
+      quiet: !b.takenDownAt && isQuiet(a.last, b.createdAt, now),
       activeSubs,
       customers: b._count.customers,
       setup: setupScore({ meals: b._count.meals, plans: b._count.plans, stripeConnected: b.stripeChargesEnabled, hasLogo: !!b.logoUrl, orders: b._count.orders, activeSubs }),
@@ -89,10 +91,10 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
 
   // ── platform KPIs ──
   const realMrr = rows.reduce((s, r) => s + (r.badge.paying ? TIERS[r.tier].priceCents : 0), 0);
-  const potentialMrr = rows.reduce((s, r) => s + (r.badge.state === "comped" ? 0 : TIERS[r.tier].priceCents), 0);
+  const potentialMrr = rows.reduce((s, r) => s + (r.badge.state === "comped" || (r.takenDown && !r.badge.paying) ? 0 : TIERS[r.tier].priceCents), 0);
   const gmvMonth = rows.reduce((s, r) => s + r.gmvMo, 0);
   const feesMonth = rows.reduce((s, r) => s + r.feeMo, 0);
-  const trialsSoon = rows.filter((r) => r.badge.state === "trialing" && r.trial.daysLeft <= TRIAL_SOON_DAYS).length;
+  const trialsSoon = rows.filter((r) => !r.takenDown && r.badge.state === "trialing" && r.trial.daysLeft <= TRIAL_SOON_DAYS).length;
   const quietCount = rows.filter((r) => r.quiet).length;
   const pastDue = rows.filter((r) => r.badge.state === "past_due").length;
   const payingCount = rows.filter((r) => r.badge.paying).length;
@@ -204,7 +206,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
                 style={{ borderBottom: "1px solid var(--line)", boxShadow: r.quiet || r.badge.urgent ? "inset 4px 0 0 var(--clay)" : undefined }}
               >
                 <div className="min-w-0">
-                  <Link href={`/admin/${r.id}`} className="text-[13.5px] font-medium truncate block hover:underline" style={{ color: "var(--ink)" }}>{r.name}</Link>
+                  <Link href={`/admin/${r.id}`} className="text-[13.5px] font-medium truncate block hover:underline" style={{ color: "var(--ink)" }}>{r.name}{r.takenDown && <span className="ml-1.5 text-[11px] font-normal" style={{ color: "var(--muted)" }}>· taken down</span>}</Link>
                   <div className="text-[11px] truncate" style={{ color: "var(--muted)" }}>
                     /{r.slug ?? "—"}
                     {r.referredBy && <> · via partner <strong style={{ color: "var(--ink-soft)" }}>{r.referredBy.name}</strong></>}

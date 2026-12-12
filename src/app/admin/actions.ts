@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { requireSuperAdmin } from "@/lib/admin";
 import { TIERS, type TierKey } from "@/lib/tiers";
 import { canRestartTrial, trialEndFrom, TRIAL_EMAIL_STEPS } from "@/lib/trial";
+import { canTakeDown } from "@/lib/take-down";
 
 /** Change a kitchen's PrepFlow plan tier (and sync its platform fee). Super-admin only. */
 export async function setBusinessTier(businessId: string, tier: TierKey): Promise<{ ok: boolean }> {
@@ -53,4 +54,34 @@ export async function restartTrial(businessId: string): Promise<{ ok: true; ends
   revalidatePath("/admin");
   revalidatePath(`/admin/${businessId}`);
   return { ok: true, endsLabel: endsAt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) };
+}
+
+/**
+ * Take a kitchen down: its storefront goes offline and the scheduled jobs leave
+ * it alone. Nothing is deleted (see src/lib/take-down.ts). Refused while any
+ * subscriber is being billed for a plan there. Super-admin only.
+ */
+export async function takeDownKitchen(businessId: string): Promise<{ ok: true } | { ok: false; message: string }> {
+  await requireSuperAdmin();
+  const biz = await db.business.findUnique({ where: { id: businessId }, select: { isDemo: true, takenDownAt: true } });
+  if (!biz) return { ok: false, message: "Kitchen not found." };
+  const billedSubscribers = await db.subscription.count({ where: { businessId, status: { in: ["active", "paused"] }, stripeSubscriptionId: { not: null } } });
+  const check = canTakeDown({ isDemo: biz.isDemo, alreadyDown: Boolean(biz.takenDownAt), billedSubscribers });
+  if (!check.ok) return check;
+
+  await db.business.update({ where: { id: businessId }, data: { takenDownAt: new Date() } });
+  revalidatePath("/admin");
+  revalidatePath(`/admin/${businessId}`);
+  return { ok: true };
+}
+
+/** Put a taken-down kitchen back online, exactly as it was. Super-admin only. */
+export async function restoreKitchen(businessId: string): Promise<{ ok: true } | { ok: false; message: string }> {
+  await requireSuperAdmin();
+  const biz = await db.business.findUnique({ where: { id: businessId }, select: { id: true } });
+  if (!biz) return { ok: false, message: "Kitchen not found." };
+  await db.business.update({ where: { id: businessId }, data: { takenDownAt: null } });
+  revalidatePath("/admin");
+  revalidatePath(`/admin/${businessId}`);
+  return { ok: true };
 }

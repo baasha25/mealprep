@@ -71,10 +71,16 @@ export async function materializeSubscriptionOrders(opts: { now?: Date; business
   const fortnightAgo = new Date(now.getTime() - 14 * 86_400_000);
   const historyFrom = new Date(now.getTime() - 90 * 86_400_000); // auto-pick draws from this window
 
+  // A kitchen Admin has taken down makes no subscriber orders (and so sends
+  // no "your meals are set" emails). A single-subscription run is a deliberate
+  // act on that subscription (a customer cancelling), so it is not filtered.
+  const { takenDownBusinessIds } = await import("@/lib/take-down");
+  const down = opts.subscriptionId ? [] : await takenDownBusinessIds();
+  if (opts.businessId && down.includes(opts.businessId)) return summary;
   const subs = await db.subscription.findMany({
     where: opts.subscriptionId
       ? { id: opts.subscriptionId, status: opts.forceDates?.length ? { in: ["active", "paused"] } : "active", nextDeliveryDate: { not: null } }
-      : { status: "active", nextDeliveryDate: { not: null }, ...(opts.businessId ? { businessId: opts.businessId } : {}) },
+      : { status: "active", nextDeliveryDate: { not: null }, ...(opts.businessId ? { businessId: opts.businessId } : down.length ? { businessId: { notIn: down } } : {}) },
     include: {
       plan: { select: { mealsPerWeek: true, perMealPriceCents: true } },
       customer: { select: { id: true, name: true, email: true, stripeCustomerId: true, addresses: { orderBy: { id: "asc" }, take: 1 } } },

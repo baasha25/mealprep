@@ -73,7 +73,7 @@ export async function runWeeklyMenuEmails(now: Date = new Date()): Promise<Weekl
   const summary: WeeklyMenuSummary = { kitchens: 0, sent: 0 };
 
   const businesses = await db.business.findMany({
-    where: { isDemo: false, slug: { not: null }, settings: { is: { notifyNewMenu: true } } },
+    where: { isDemo: false, takenDownAt: null, slug: { not: null }, settings: { is: { notifyNewMenu: true } } },
     select: { id: true, name: true, slug: true, brandColor: true, settings: { select: { timezone: true, newMenuDay: true } } },
   });
   for (const biz of businesses) {

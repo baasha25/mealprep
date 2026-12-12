@@ -149,6 +149,12 @@ export default async function DashboardLayout({
             </form>
           </div>
         )}
+        {business.takenDownAt && !isDemo && (
+          <div className="no-print flex items-center gap-3 px-6 py-2.5 text-[13px] flex-wrap" style={{ background: "var(--ink)", color: "#fff" }}>
+            <span className="font-medium">This kitchen&rsquo;s storefront is offline.</span>
+            <span style={{ color: "#ffffffcc" }}>Customers can&rsquo;t see it or order. Nothing was deleted. Contact PrepFlow to put it back online.</span>
+          </div>
+        )}
         {showLock && (
           <div
             className="no-print flex items-center gap-3 px-6 py-2.5 text-[13px] flex-wrap"

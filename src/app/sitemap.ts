@@ -24,7 +24,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   const map = parseDomainMap(process.env.CUSTOM_DOMAINS);
   const kitchens = await db.business.findMany({
-    where: { slug: { not: null }, isDemo: false, meals: { some: { active: true } } },
+    where: { slug: { not: null }, isDemo: false, takenDownAt: null, meals: { some: { active: true } } },
     select: {
       slug: true,
       customDomain: true,

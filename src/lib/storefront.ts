@@ -11,10 +11,13 @@ import { parseDomainMap, activeStorefrontOrigin, storefrontUrls, mealPageUrl } f
  */
 export const getStorefrontBusiness = cache(async (slug: string) => {
   if (!slug) return null;
-  return db.business.findUnique({
+  const business = await db.business.findUnique({
     where: { slug },
     include: { settings: true },
   });
+  // A kitchen Admin has taken down does not exist for the public: every
+  // storefront page and action that loads it this way treats it as not found.
+  return business?.takenDownAt ? null : business;
 });
 
 /**
@@ -40,13 +43,13 @@ export async function getFirstStorefrontSlug(): Promise<string | null> {
   const showcase = process.env.SHOWCASE_STOREFRONT_SLUG?.trim();
   if (showcase) {
     const pick = await db.business.findFirst({
-      where: { slug: showcase, isDemo: false },
+      where: { slug: showcase, isDemo: false, takenDownAt: null },
       select: { slug: true },
     });
     if (pick?.slug) return pick.slug;
   }
   const business = await db.business.findFirst({
-    where: { slug: { not: null }, isDemo: false }, // never land the public /store on a demo tenant
+    where: { slug: { not: null }, isDemo: false, takenDownAt: null }, // never land the public /store on a demo tenant
     orderBy: { createdAt: "asc" },
     select: { slug: true },
   });

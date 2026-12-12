@@ -14,7 +14,7 @@ export async function runTrialEmails(now: Date = new Date()): Promise<TrialEmail
   const since = new Date(now.getTime() - 4 * 86_400_000);
   const soon = new Date(now.getTime() + 6 * 86_400_000);
   const kitchens = await db.business.findMany({
-    where: { isDemo: false, billingComped: false, billingStatus: { in: ["none", "canceled"] }, billingSubscriptionId: null, trialEndsAt: { gte: since, lte: soon } },
+    where: { isDemo: false, takenDownAt: null, billingComped: false, billingStatus: { in: ["none", "canceled"] }, billingSubscriptionId: null, trialEndsAt: { gte: since, lte: soon } },
     select: { id: true, name: true, tier: true, trialEndsAt: true, currency: true, users: { where: { role: "owner" }, select: { email: true }, take: 1 } },
   });
   const summary: TrialEmailSummary = { scanned: kitchens.length, sent: 0, skipped: 0 };

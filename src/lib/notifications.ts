@@ -50,8 +50,11 @@ export async function runDailyNotifications(now: Date = new Date()): Promise<Run
   const { appUrl } = await import("@/lib/app-url");
   const origin = await appUrl();
 
+  // No reminders for a kitchen Admin has taken down.
+  const { takenDownBusinessIds } = await import("@/lib/take-down");
+  const down = await takenDownBusinessIds();
   const subs = await db.subscription.findMany({
-    where: { status: "active", nextDeliveryDate: { not: null } },
+    where: { status: "active", nextDeliveryDate: { not: null }, ...(down.length ? { businessId: { notIn: down } } : {}) },
     select: {
       id: true,
       businessId: true,

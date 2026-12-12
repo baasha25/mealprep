@@ -14,6 +14,7 @@ import { billingBadge, setupScore, momentum, platformFeeCents, agoLabel, dailyBu
 import { TierSelect } from "../tier-select";
 import { CompToggle } from "../comp-toggle";
 import { RestartTrial } from "../restart-trial";
+import { TakeDown } from "../take-down";
 import { Badge } from "../badge";
 
 export const dynamic = "force-dynamic";
@@ -125,6 +126,7 @@ export default async function AdminKitchenPage({ params }: { params: Promise<{ b
           <div className="flex items-center gap-2.5 flex-wrap">
             <h1 className="disp text-[26px] leading-none font-medium" style={{ color: "var(--ink)" }}>{biz.name}</h1>
             <Badge tone={badge.tone} urgent={badge.urgent} title={badge.detail}>{badge.label}</Badge>
+            {biz.takenDownAt && <Badge tone="muted" title={`Storefront offline since ${fmtDate.format(biz.takenDownAt)}. Nothing was deleted.`}>Taken down</Badge>}
             {!biz.stripeChargesEnabled && <Badge tone="clay">Stripe not connected</Badge>}
           </div>
           <p className="text-[12.5px] mt-1.5" style={{ color: "var(--muted)" }}>
@@ -137,6 +139,7 @@ export default async function AdminKitchenPage({ params }: { params: Promise<{ b
           <TierSelect businessId={biz.id} tier={tier} />
           <CompToggle businessId={biz.id} comped={biz.billingComped} />
           {canRestartTrial(biz) && <RestartTrial businessId={biz.id} days={TRIAL_DAYS} />}
+          <TakeDown businessId={biz.id} down={Boolean(biz.takenDownAt)} />
         </div>
       </div>
 

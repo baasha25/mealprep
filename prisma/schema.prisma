@@ -143,6 +143,7 @@ model Business {
   isDemo          Boolean  @default(false) // throwaway sales-demo tenant: read-write but isolated, no real emails/charges, auto-deleted, hidden from /admin + store index
   demoKey         String?  @unique // branded prospect demo: "<rep>:<brand>" — re-entering the same link reuses this tenant instead of minting a new one
   demoExpiresAt   DateTime? // when a kept demo is swept (null = default 24h after creation)
+  takenDownAt     DateTime? // Admin took this kitchen down: storefront offline, no customer emails or subscriber orders; reversible, nothing deleted (src/lib/take-down.ts)
   // What the kitchen mainly sells (asked at sign-up, editable in Settings). Sets
   // defaults and what the dashboard shows first; never locks a feature out.
   // meal_prep | catering | prepared_foods | boxes — see src/lib/verticals.ts

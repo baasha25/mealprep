@@ -16,7 +16,7 @@ export async function runRetentionEmails(now: Date = new Date()): Promise<Retent
   const summary: RetentionSummary = { scannedOrders: 0, abandonedSent: 0, scannedCustomers: 0, winBackSent: 0, reviewRequestsSent: 0 };
 
   const businesses = await db.business.findMany({
-    where: { isDemo: false, slug: { not: null } },
+    where: { isDemo: false, takenDownAt: null, slug: { not: null } },
     select: {
       id: true, name: true, brandColor: true, slug: true,
       settings: { select: { notifyAbandoned: true, notifyWinBack: true, winBackDays: true, winBackCouponCode: true, notifyReviewRequest: true, googleReviewUrl: true, reviewRequestDays: true } },

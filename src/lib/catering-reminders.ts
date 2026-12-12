@@ -45,7 +45,7 @@ export async function runCateringReminders(now: Date = new Date()): Promise<Cate
 
   const summary: CateringReminderSummary = { scanned: 0, balance: 0, invoice: 0 };
   const rows = await db.cateringRequest.findMany({
-    where: { status: { in: ["deposit_paid", "invoiced"] }, business: { isDemo: false } },
+    where: { status: { in: ["deposit_paid", "invoiced"] }, business: { isDemo: false, takenDownAt: null } },
     include: {
       order: { select: { payments: { select: { amountCents: true, status: true, refundedAmountCents: true } } } },
       business: { select: { id: true, slug: true, name: true, brandColor: true, settings: { select: { timezone: true } } } },
