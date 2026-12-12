@@ -9,10 +9,11 @@ import { TIERS, type TierKey } from "@/lib/tiers";
 import { monthStart } from "@/lib/usage";
 import { revenueStatusWhere, platformOrdersWhere } from "@/lib/order-status";
 import { sourceLabel } from "@/lib/attribution";
-import { trialStatus } from "@/lib/trial";
+import { trialStatus, canRestartTrial, TRIAL_DAYS } from "@/lib/trial";
 import { billingBadge, setupScore, momentum, platformFeeCents, agoLabel, dailyBuckets } from "@/lib/admin-metrics";
 import { TierSelect } from "../tier-select";
 import { CompToggle } from "../comp-toggle";
+import { RestartTrial } from "../restart-trial";
 import { Badge } from "../badge";
 
 export const dynamic = "force-dynamic";
@@ -135,6 +136,7 @@ export default async function AdminKitchenPage({ params }: { params: Promise<{ b
         <div className="flex items-center gap-2.5">
           <TierSelect businessId={biz.id} tier={tier} />
           <CompToggle businessId={biz.id} comped={biz.billingComped} />
+          {canRestartTrial(biz) && <RestartTrial businessId={biz.id} days={TRIAL_DAYS} />}
         </div>
       </div>
 

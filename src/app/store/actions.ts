@@ -1,5 +1,6 @@
 "use server";
 
+import { kitchenCardBlocked, CARD_NOT_READY, CARD_NOT_READY_ETRANSFER } from "@/lib/card-payments";
 import { z } from "zod";
 import { resolveSelections, nameWithOptions } from "@/lib/meal-options";
 import { headers } from "next/headers";
@@ -364,6 +365,12 @@ export async function placeOrder(input: PlaceOrderInputT): Promise<PlaceOrderRes
   const amountDueCents = Math.max(0, totals.totalCents - giftAppliedCents);
   // Only an order with money still owing waits on an e-transfer.
   const awaitingEtransfer = payByEtransfer && amountDueCents > 0;
+
+  // A card is needed but this kitchen hasn't connected Stripe: refuse before
+  // anything is saved, rather than take the money on PrepFlow's own account.
+  if (amountDueCents > 0 && !awaitingEtransfer && kitchenCardBlocked(business)) {
+    return { ok: false, message: etransferOffer(s) && !data.subscribe ? CARD_NOT_READY_ETRANSFER : CARD_NOT_READY };
+  }
 
   const order = await db.order.create({
     data: {

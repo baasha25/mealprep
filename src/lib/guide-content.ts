@@ -646,7 +646,7 @@ export const GUIDE: GuideArea[] = [
         title: "Payouts",
         where: "Admin → Payouts",
         img: "21-payouts.png",
-        does: "Connect your bank (through Stripe) so your customers' payments land in YOUR account. Until this is connected, your storefront can't take real card payments.",
+        does: "Connect your bank (through Stripe) so your customers' payments land in YOUR account. Until this is connected, your storefront can't take real card payments. A customer who tries to pay by card, start a plan or pay a catering quote by card sees 'This kitchen isn't taking card payments yet'. E-transfer orders still work if you have switched e-transfer on.",
         use: [
           "Payouts → Connect your bank.",
           "Complete Stripe's secure onboarding (business + bank details).",

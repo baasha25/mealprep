@@ -88,6 +88,8 @@ export type StoreSettings = PricingSettings & {
   smsAvailable: boolean;
   /** Pay by Interac e-Transfer is on for this kitchen (null = card only). */
   etransfer?: { holdHours: number } | null;
+  /** The kitchen hasn't connected Stripe yet, so it can't take a card (see card-payments.ts). */
+  cardUnavailable?: boolean;
   /** What this kitchen sells, in its customers' words (meals, portions, bottles…). */
   nouns?: Nouns;
   // Plans-only kitchens: the menu is what subscribers pick from each week; there
@@ -231,7 +233,7 @@ export function Storefront({
   const [pickedDayB, setDayB] = useState<string>(settings.deliveryDateOptions[1]?.value ?? "");
   const [form, setForm] = useState({ name: "", email: "", phone: "", address: "", zone: "", postal: "" });
   const [smsOptIn, setSmsOptIn] = useState(false);
-  const [payBy, setPayBy] = useState<"card" | "etransfer">("card");
+  const [payBy, setPayBy] = useState<"card" | "etransfer">(settings.cardUnavailable && settings.etransfer ? "etransfer" : "card");
   // Zone-based delivery: the postal code picks the zone, the zone picks the
   // dates and the fee. Outside every zone = no delivery (pickup may still work).
   const zonesOn = settings.zones.length > 0;
@@ -1285,6 +1287,12 @@ export function Storefront({
                     </p>
                   )}
                 </div>
+              )}
+
+              {settings.cardUnavailable && !payingByEtransfer && !error && (
+                <p className="text-[12px] mb-2" style={{ color: "var(--muted)" }}>
+                  This kitchen isn&rsquo;t taking card payments yet{settings.etransfer && !subscribe ? ". Choose E-transfer to order now." : ". Please check back soon."}
+                </p>
               )}
 
               {error && (

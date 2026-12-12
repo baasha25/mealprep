@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { trialStatus, trialEndFrom, TRIAL_DAYS } from "./trial";
-import { checkoutTrialEnd, trialEmailStep } from "./trial";
+import { checkoutTrialEnd, trialEmailStep, canRestartTrial } from "./trial";
 
 const D = 86_400_000;
 const now = new Date("2026-08-01T12:00:00Z");
@@ -72,5 +72,22 @@ describe("trialEmailStep", () => {
     expect(trialEmailStep(end, new Date("2026-11-21T12:00:00Z"))).toBe("trial_ended");
     expect(trialEmailStep(end, new Date("2026-11-25T12:00:00Z"))).toBeNull();
     expect(trialEmailStep(null)).toBeNull();
+  });
+});
+
+describe("canRestartTrial", () => {
+  const base = { isDemo: false, billingStatus: "none", billingSubscriptionId: null as string | null };
+  it("allows a kitchen that has never paid, or cancelled and has no subscription", () => {
+    expect(canRestartTrial(base)).toBe(true);
+    expect(canRestartTrial({ ...base, billingStatus: "canceled" })).toBe(true);
+  });
+  it("refuses a kitchen that is being billed or is past due", () => {
+    expect(canRestartTrial({ ...base, billingStatus: "active", billingSubscriptionId: "sub_1" })).toBe(false);
+    expect(canRestartTrial({ ...base, billingStatus: "past_due", billingSubscriptionId: "sub_1" })).toBe(false);
+    expect(canRestartTrial({ ...base, billingSubscriptionId: "sub_1" })).toBe(false);
+    expect(canRestartTrial({ ...base, billingStatus: "active" })).toBe(false);
+  });
+  it("refuses the sales sandbox", () => {
+    expect(canRestartTrial({ ...base, isDemo: true })).toBe(false);
   });
 });

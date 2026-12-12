@@ -53,6 +53,19 @@ export function checkoutTrialEnd(trialEndsAt: Date | null | undefined, now: Date
   return Math.floor(trialEndsAt.getTime() / 1000);
 }
 
+/**
+ * Can this kitchen be given a fresh trial? Not the sales sandbox, and not a
+ * kitchen with a software subscription (it is already being billed, or is past
+ * due on one): restarting the countdown there would only mislead.
+ */
+export function canRestartTrial(b: { isDemo: boolean; billingStatus: string; billingSubscriptionId: string | null }): boolean {
+  if (b.isDemo || b.billingSubscriptionId) return false;
+  return b.billingStatus === "none" || b.billingStatus === "canceled";
+}
+
+/** The reminder steps, so a restarted trial can send its own reminders again. */
+export const TRIAL_EMAIL_STEPS = ["trial_5d", "trial_1d", "trial_ended"] as const;
+
 export type TrialEmailStep = "trial_5d" | "trial_1d" | "trial_ended";
 
 /**

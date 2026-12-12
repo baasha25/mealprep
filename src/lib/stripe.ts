@@ -5,6 +5,9 @@ const key = process.env.STRIPE_SECRET_KEY ?? "";
 
 export const STRIPE_ENABLED = key.startsWith("sk_");
 
+/** Real money: a live secret key (not test mode). See card-payments.ts. */
+export const STRIPE_LIVE = key.startsWith("sk_live_");
+
 // Construct with a harmless placeholder when Stripe isn't configured, so importing
 // this module never throws at build or runtime in environments without Stripe keys
 // (staging, local, CI). Real API calls are gated by STRIPE_ENABLED; with the

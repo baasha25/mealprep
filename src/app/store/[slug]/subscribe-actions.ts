@@ -1,5 +1,6 @@
 "use server";
 
+import { kitchenCardBlocked, CARD_NOT_READY } from "@/lib/card-payments";
 import { z } from "zod";
 import { headers } from "next/headers";
 import { db } from "@/lib/db";
@@ -43,6 +44,8 @@ export async function startPlanSubscription(input: unknown): Promise<SubscribeRe
   if (!STRIPE_ENABLED && !business.isDemo) {
     return { ok: false, message: "Online subscriptions aren't available yet." };
   }
+  // A plan needs a card, and this kitchen hasn't connected Stripe yet.
+  if (kitchenCardBlocked(business)) return { ok: false, message: CARD_NOT_READY };
 
   // Zone from the postal code (when the kitchen runs zones): it narrows the
   // delivery days to the zone's and sets the weekly delivery fee. No zones =

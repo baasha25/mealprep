@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireSuperAdmin } from "@/lib/admin";
 import { TIERS, type TierKey } from "@/lib/tiers";
+import { canRestartTrial, trialEndFrom, TRIAL_EMAIL_STEPS } from "@/lib/trial";
 
 /** Change a kitchen's PrepFlow plan tier (and sync its platform fee). Super-admin only. */
 export async function setBusinessTier(businessId: string, tier: TierKey): Promise<{ ok: boolean }> {
@@ -29,4 +30,27 @@ export async function setBusinessComped(businessId: string, comped: boolean): Pr
   revalidatePath("/admin");
   revalidatePath(`/admin/${businessId}`);
   return { ok: true };
+}
+
+/**
+ * Give a kitchen a fresh free trial starting now. For a kitchen set up on a
+ * prospect's behalf, whose clock started the day we created it: restart it on
+ * the day they take it over. Clears the old trial's reminder records so the new
+ * trial sends its own reminders. Super-admin only.
+ */
+export async function restartTrial(businessId: string): Promise<{ ok: true; endsLabel: string } | { ok: false; message: string }> {
+  await requireSuperAdmin();
+  const biz = await db.business.findUnique({ where: { id: businessId }, select: { isDemo: true, billingStatus: true, billingSubscriptionId: true } });
+  if (!biz) return { ok: false, message: "Kitchen not found." };
+  if (!canRestartTrial(biz)) return { ok: false, message: "This kitchen has a subscription, so its trial can't be restarted." };
+
+  const endsAt = trialEndFrom();
+  await db.$transaction([
+    db.business.update({ where: { id: businessId }, data: { trialEndsAt: endsAt } }),
+    db.sentNotification.deleteMany({ where: { targetId: businessId, type: { in: [...TRIAL_EMAIL_STEPS] } } }),
+  ]);
+
+  revalidatePath("/admin");
+  revalidatePath(`/admin/${businessId}`);
+  return { ok: true, endsLabel: endsAt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) };
 }

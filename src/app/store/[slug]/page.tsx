@@ -9,6 +9,7 @@ import { PushPrompt } from "@/components/push-prompt";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { etransferOffer } from "@/lib/etransfer";
+import { kitchenCardBlocked } from "@/lib/card-payments";
 import { getStorefrontBusiness, publicStoreUrls } from "@/lib/storefront";
 import { cldImage, cldSrcSet } from "@/lib/cloudinary";
 import { storeTitle, storeDescription, storeJsonLd, jsonLdScript, type SeoMeal } from "@/lib/seo";
@@ -267,6 +268,7 @@ export default async function StorePage({
     menuByDate,
     // The address itself is only shown after an order is placed.
     etransfer: etransfer ? { holdHours: etransfer.holdHours } : null,
+    cardUnavailable: kitchenCardBlocked(business),
     smsAvailable: Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_FROM) && s.notifyCutoffSms,
     subscriptionsOnly: s.subscriptionsOnly,
     isDemo: business.isDemo,

@@ -1,5 +1,6 @@
 "use server";
 
+import { kitchenCardBlocked, CARD_NOT_READY_CATERING } from "@/lib/card-payments";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { headers } from "next/headers";
@@ -251,6 +252,7 @@ export async function approveCateringQuote(input: { slug: string; token: string 
   }
 
   if (!STRIPE_ENABLED) return { ok: true, orderId: made.orderId };
+  if (kitchenCardBlocked(business)) return { ok: false, message: CARD_NOT_READY_CATERING };
   const { totals } = requestTotals(r);
   const eventLabel = formatEventDate(r.eventDate, tz);
   const checkoutUrl = await cateringCheckout({
@@ -279,6 +281,7 @@ export async function payCateringBalance(input: { slug: string; token: string })
   const money = moneyState(r);
   if (money.outstandingCents <= 0) return { ok: true, orderId: r.orderId };
   if (!STRIPE_ENABLED) return { ok: false, message: "Card payments aren't available — please pay by e-transfer." };
+  if (kitchenCardBlocked(business)) return { ok: false, message: CARD_NOT_READY_CATERING };
   const tz = business.settings.timezone || DEFAULT_TIMEZONE;
   const checkoutUrl = await cateringCheckout({
     business,
