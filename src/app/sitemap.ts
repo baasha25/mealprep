@@ -1,3 +1,4 @@
+import { kitchenListed } from "@/lib/storefront-visibility";
 import type { MetadataRoute } from "next";
 import { db } from "@/lib/db";
 import { appUrl } from "@/lib/app-url";
@@ -29,6 +30,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       slug: true,
       customDomain: true,
       updatedAt: true,
+      isDemo: true,
+      stripeChargesEnabled: true,
+      stripeAccountId: true,
+      settings: { select: { etransferEnabled: true, etransferEmail: true, etransferNote: true, etransferHoldHours: true } },
       meals: { where: { active: true }, select: { id: true, updatedAt: true }, orderBy: { createdAt: "asc" } },
     },
     orderBy: { createdAt: "asc" },
@@ -36,6 +41,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   for (const k of kitchens) {
     const slug = k.slug!;
+    if (!kitchenListed(k)) continue; // can't take an order yet: not for search engines
     if (activeStorefrontOrigin(k.customDomain, slug, map)) continue; // served from its own domain
     const root = `${base}/store/${slug}`;
     const newest = k.meals.reduce<Date>((d, m) => (m.updatedAt > d ? m.updatedAt : d), k.updatedAt);

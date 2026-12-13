@@ -612,7 +612,7 @@ export const GUIDE: GuideArea[] = [
           ["Link", "The raw web address of your storefront (or the account / sign-up pages). Paste it anywhere."],
           ["Paste-ready button (HTML)", "A styled button in your brand color that links to your ordering page — paste the HTML into your website builder."],
           ["Pop-up button", "Same button, but it opens ordering in a pop-up window so customers don't fully leave your site (like the delivery apps). Falls back to a new tab if the browser blocks pop-ups."],
-          ["Google & search — Sitemap", "The address of your storefront's sitemap (your menu page plus every meal page). Paste it into Google Search Console once; Google then finds new meals on its own. On your own domain it lives at yourdomain/sitemap.xml."],
+          ["Google & search — Sitemap", "The address of your storefront's sitemap (your menu page plus every meal page). Paste it into Google Search Console once; Google then finds new meals on its own. On your own domain it lives at yourdomain/sitemap.xml. Your store is kept out of Google until customers can pay (bank connected in Payouts, or Pay by e-transfer switched on); until then the sitemap is empty and this page says so."],
         ],
         tips: [
           "Already have a website you love? Keep it. Point your site's 'Order Now' button at these links and your kitchen runs on PrepFlow behind the scenes — customers never have to rebuild a habit.",

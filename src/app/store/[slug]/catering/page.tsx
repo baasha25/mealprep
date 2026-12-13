@@ -1,3 +1,4 @@
+import { kitchenListed, NOINDEX } from "@/lib/storefront-visibility";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -19,7 +20,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   return {
     title: `Catering & large orders · ${business.name}`,
     description: `${business.name} caters offices and events${area ? ` in ${area}` : ""}: pick a date and headcount, choose meals or describe what you need, and get a quote to approve before anything is charged.`,
-    robots: business.isDemo ? { index: false, follow: false } : undefined,
+    robots: kitchenListed(business) ? undefined : NOINDEX,
   };
 }
 

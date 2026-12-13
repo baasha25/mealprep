@@ -1,3 +1,4 @@
+import { kitchenListed } from "@/lib/storefront-visibility";
 import { db } from "@/lib/db";
 import { getStorefrontBusiness, publicStoreUrls } from "@/lib/storefront";
 import { sitemapXml } from "@/lib/seo";
@@ -8,7 +9,8 @@ export const dynamic = "force-dynamic";
  * One kitchen's sitemap: its menu page plus every active meal page, on the
  * kitchen's own domain when that is live. Served at /store/<slug>/sitemap.xml
  * and, via the custom-domain rewrite, at order.theirbrand.com/sitemap.xml.
- * Demo tenants get an empty set (they are noindex everywhere).
+ * Demo tenants, and kitchens that can't take an order yet, get an empty set
+ * (they are noindex everywhere; see storefront-visibility.ts).
  */
 export async function GET(_req: Request, ctx: { params: Promise<{ slug: string }> }) {
   const { slug } = await ctx.params;
@@ -17,7 +19,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ slug: string }
 
   const urls = await publicStoreUrls(business);
   const entries: { loc: string; lastmod?: string | null; priority?: number }[] = [];
-  if (!business.isDemo) {
+  if (kitchenListed(business)) {
     const meals = await db.meal.findMany({
       where: { businessId: business.id, active: true },
       select: { id: true, updatedAt: true },

@@ -1,3 +1,4 @@
+import { kitchenListed, NOINDEX } from "@/lib/storefront-visibility";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -77,7 +78,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
     title,
     description,
     alternates: { canonical: urls.meal(meal.id) },
-    robots: business.isDemo ? { index: false, follow: false } : undefined,
+    robots: kitchenListed(business) ? undefined : NOINDEX,
     openGraph: { type: "website", siteName: business.name, title, description, url: urls.meal(meal.id), images: image ? [{ url: image, width: 1200, height: 630 }] : undefined },
     twitter: { card: image ? "summary_large_image" : "summary", title, description, images: image ? [image] : undefined },
   };
