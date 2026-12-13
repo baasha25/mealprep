@@ -717,6 +717,28 @@ export async function sendSubscriptionCanceledByKitchen(opts: { to: string; busi
   });
 }
 
+/** Kitchen changed the subscriber's plan from the dashboard: what it is now and what it does to their payments. */
+export async function sendPlanChangedByKitchen(opts: { to: string; businessId?: string; businessName: string; brandColor?: string; customerName: string; oldPlanName: string; newPlanName: string; lines: string[]; accountUrl: string }): Promise<void> {
+  try {
+    await send({
+      to: opts.to,
+      businessId: opts.businessId,
+      subject: `Your ${opts.businessName} plan is now ${opts.newPlanName}`,
+      businessName: opts.businessName,
+      brandColor: opts.brandColor,
+      heading: `Your plan is now ${escapeHtml(opts.newPlanName)}`,
+      subheading: `Changed from ${escapeHtml(opts.oldPlanName)}`,
+      bodyHtml: `
+        <p style="margin:0 0 14px;color:${INK};font-size:14px;">Hi ${escapeHtml(opts.customerName.split(" ")[0] || "there")}, ${escapeHtml(opts.businessName)} has changed your plan from ${escapeHtml(opts.oldPlanName)} to ${escapeHtml(opts.newPlanName)}.</p>
+        ${opts.lines.map((l) => `<p style="margin:0 0 12px;color:${INK};font-size:14px;">${escapeHtml(l)}</p>`).join("")}
+        <a href="${opts.accountUrl}" style="display:inline-block;margin:8px 0 16px;background:${opts.brandColor || "#2f4536"};color:#f4f2ec;text-decoration:none;font-size:14px;font-weight:500;padding:10px 18px;border-radius:8px;">View your plan</a>
+        <p style="margin:0;color:${SOFT};font-size:13px;">You can change your plan size yourself from your account at any time. If this is a surprise, just reply to this email and the kitchen will sort it out.</p>`,
+    });
+  } catch (err) {
+    console.error("[email] plan-changed-by-kitchen failed:", err);
+  }
+}
+
 /** Kitchen refunded the subscriber's last payment from the dashboard. */
 export async function sendSubscriptionRefund(opts: { to: string; businessId?: string; businessName: string; brandColor?: string; customerName: string; amountCents: number }): Promise<void> {
   await send({

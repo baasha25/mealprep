@@ -44,4 +44,11 @@ describe("changing plan size", () => {
     expect(lines[0]).toContain("every 2 weeks");
     expect(lines[1]).toBe("Your Wed, Dec 16 delivery is already locked on your current plan. The new plan starts with the delivery after it.");
   });
+  it("an email sent after the change says 'old plan', not 'current plan'", () => {
+    const change = planChange({ oldChargeCents: 10500, newChargeCents: 5750, nextDeliveryOpen: true });
+    const lines = planChangeSummary({ change, newPlanName: "Starter", newMeals: 5, everyLabel: "week", nextDeliveryLabel: "Wed, Dec 23", nextDeliveryOpen: true, done: true });
+    expect(lines[1]).toBe("Your Wed, Dec 23 delivery is already paid at your old plan's price, so $47.50 comes off your next payment.");
+    const locked = planChangeSummary({ change: planChange({ oldChargeCents: 10500, newChargeCents: 5750, nextDeliveryOpen: false }), newPlanName: "Starter", newMeals: 5, everyLabel: "week", nextDeliveryLabel: "Wed, Dec 23", nextDeliveryOpen: false, done: true });
+    expect(locked[1]).toBe("Your Wed, Dec 23 delivery is already locked on your old plan. The new plan starts with the delivery after it.");
+  });
 });

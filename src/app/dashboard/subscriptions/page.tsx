@@ -40,6 +40,8 @@ export default async function SubscriptionsPage() {
       selections: { where: { deliveryDate: { gte: new Date(nowDate.getTime() - 86_400_000) } }, select: { deliveryDate: true, _count: { select: { items: true } } } },
     },
   });
+  // Plans a subscriber can be moved to from the row menu (Change plan).
+  const planOptions = await db.plan.findMany({ where: { businessId: business.id, active: true }, orderBy: { mealsPerWeek: "asc" }, select: { id: true, name: true, mealsPerWeek: true } });
   const picked = (s: (typeof subs)[number]) =>
     Boolean(s.nextDeliveryDate && s.selections.some((x) => x._count.items > 0 && x.deliveryDate.getTime() === s.nextDeliveryDate!.getTime()));
 
@@ -155,7 +157,7 @@ export default async function SubscriptionsPage() {
                       {s.status === "active" ? formatCents(monthly(s.plan)) : "—"}
                     </td>
                     <td className="py-2.5 text-right">
-                      <SubActions subscriptionId={s.id} customerName={s.customer?.name ?? "this customer"} status={s.status} />
+                      <SubActions subscriptionId={s.id} customerName={s.customer?.name ?? "this customer"} status={s.status} planId={s.planId} plans={planOptions} />
                     </td>
                   </tr>
                 ))}

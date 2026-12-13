@@ -37,6 +37,35 @@ export function planChangedNotice(o: {
   };
 }
 
+/** What the kitchen is shown before it changes a subscriber's plan itself (dashboard). */
+export function ownerPlanChangePreview(o: {
+  newPlan: { name: string; mealsPerWeek: number };
+  newChargeCents: number;
+  everyLabel: string; // "week" | "2 weeks"
+  adjustCents: number;
+  nextDeliveryLabel: string | null;
+  nextDeliveryOpen: boolean;
+  /** Meals already picked for the open delivery. */
+  pickedNow?: number;
+  noun?: string;
+}): string[] {
+  const noun = o.noun ?? "meals";
+  const lines = [`${o.newPlan.name}: ${o.newPlan.mealsPerWeek} ${noun} a week, ${formatCents(o.newChargeCents)} every ${o.everyLabel}, starting with their next payment.`];
+  if (o.nextDeliveryOpen && o.nextDeliveryLabel) {
+    if (o.adjustCents > 0) lines.push(`Their ${o.nextDeliveryLabel} delivery is still open and already paid at the old price, so it goes out at the new size and ${formatCents(o.adjustCents)} is added to their next payment.`);
+    else if (o.adjustCents < 0) lines.push(`Their ${o.nextDeliveryLabel} delivery is still open and already paid at the old price, so it goes out at the new size and ${formatCents(-o.adjustCents)} comes off their next payment.`);
+    else lines.push(`Their ${o.nextDeliveryLabel} delivery moves to the new plan with nothing extra to pay.`);
+    if (o.pickedNow != null && o.pickedNow > o.newPlan.mealsPerWeek) {
+      const over = o.pickedNow - o.newPlan.mealsPerWeek;
+      lines.push(`They have ${o.pickedNow} ${noun} picked and the new plan covers ${o.newPlan.mealsPerWeek}. Unless they take ${over} out, ${over === 1 ? "it is" : "they are"} billed as ${over === 1 ? "an extra" : "extras"}.`);
+    }
+  } else if (o.nextDeliveryLabel) {
+    lines.push(`Their ${o.nextDeliveryLabel} delivery is already locked at the old size. The new plan starts with the delivery after it.`);
+  }
+  lines.push("They get an email saying you changed their plan and what it does to their payments.");
+  return lines;
+}
+
 export function canceledNotice(o: {
   customerName: string;
   planName: string;

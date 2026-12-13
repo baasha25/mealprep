@@ -6,7 +6,10 @@ import { db } from "@/lib/db";
 import { requireOwner, assertWritable } from "@/lib/auth";
 import { stripe, STRIPE_ENABLED } from "@/lib/stripe";
 import { pickRefundableCharge, refundParamsFor, type ChargeLike } from "@/lib/subscription-refund";
-import { sendSubscriptionCanceledByKitchen, sendSubscriptionRefund } from "@/lib/email";
+import { sendSubscriptionCanceledByKitchen, sendSubscriptionRefund, sendPlanChangedByKitchen } from "@/lib/email";
+import { planChangeContextFor, applyPlanChange } from "@/lib/plan-change-flow";
+import { ownerPlanChangePreview } from "@/lib/owner-sub-notice";
+import { publicStoreUrls } from "@/lib/storefront";
 import { formatCents } from "@/lib/money";
 
 export type OwnerSubResult = { ok: boolean; message: string };
@@ -116,4 +119,51 @@ export async function refundLastPaymentByOwner(subscriptionId: string): Promise<
     console.error("[owner-sub] refund failed:", err);
     return { ok: false, message: "Stripe couldn't issue the refund. Try again in a minute, or refund from your Stripe dashboard." };
   }
+}
+
+export type OwnerPlanPreview = { ok: true; lines: string[] } | { ok: false; message: string };
+
+/** What moving this subscriber to another plan would do to their payments. Changes nothing. */
+export async function previewPlanChangeByOwner(subscriptionId: string, planId: string): Promise<OwnerPlanPreview> {
+  const owned = await ownedSub(subscriptionId);
+  if (!owned) return { ok: false, message: "Subscription not found." };
+  const ctx = await planChangeContextFor(owned.sub, planId, "kitchen");
+  if (!ctx.ok) return ctx;
+  return {
+    ok: true,
+    lines: ownerPlanChangePreview({ newPlan: ctx.newPlan, newChargeCents: ctx.change.newChargeCents, everyLabel: ctx.everyLabel, adjustCents: ctx.change.adjustCents, nextDeliveryLabel: ctx.nextDeliveryLabel, nextDeliveryOpen: ctx.nextDeliveryOpen, pickedNow: ctx.pickedNow, noun: ctx.noun }),
+  };
+}
+
+/**
+ * Move a subscriber to another of the kitchen's plans: the same change, with
+ * the same money rules, the customer can make in their own account. The
+ * customer is emailed what changed.
+ */
+export async function changePlanByOwner(subscriptionId: string, planId: string): Promise<OwnerSubResult> {
+  const owned = await ownedSub(subscriptionId);
+  if (!owned) return { ok: false, message: "Subscription not found." };
+  const { business, sub } = owned;
+  const ctx = await planChangeContextFor(sub, planId, "kitchen");
+  if (!ctx.ok) return ctx;
+  const applied = await applyPlanChange(ctx, "kitchen");
+  if (!applied.ok) return applied;
+
+  if (sub.customer.email) {
+    await sendPlanChangedByKitchen({
+      to: sub.customer.email,
+      businessId: business.id,
+      businessName: business.name,
+      brandColor: business.brandColor,
+      customerName: sub.customer.name,
+      oldPlanName: ctx.oldPlan.name,
+      newPlanName: ctx.newPlan.name,
+      lines: ctx.linesDone,
+      accountUrl: (await publicStoreUrls(business)).account,
+    });
+  }
+  revalidatePath("/dashboard/subscriptions");
+  const adj = ctx.change.adjustCents;
+  const tail = adj > 0 ? ` ${formatCents(adj)} is added to their next payment.` : adj < 0 ? ` ${formatCents(-adj)} comes off their next payment.` : "";
+  return { ok: true, message: `${sub.customer.name} is now on ${ctx.newPlan.name}.${tail} They have been emailed.` };
 }

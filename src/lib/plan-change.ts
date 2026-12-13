@@ -42,19 +42,22 @@ export function planChangeSummary(o: {
   noun?: { one: string; many: string };
   /** Meals already picked for the open delivery. */
   pickedNow?: number;
+  /** The change has already been made (an email after the fact): "your old plan", not "your current plan". */
+  done?: boolean;
 }): string[] {
   const n = o.noun ?? { one: "meal", many: "meals" };
+  const was = o.done ? "old" : "current";
   const lines = [`${o.newPlanName}: ${o.newMeals} ${o.newMeals === 1 ? n.one : n.many} a week, ${money(o.change.newChargeCents)} every ${o.everyLabel}, starting with your next payment.`];
   if (o.nextDeliveryOpen && o.nextDeliveryLabel) {
     if (o.change.adjustCents > 0) {
-      lines.push(`Your ${o.nextDeliveryLabel} delivery is already paid at your current plan's price, so ${money(o.change.adjustCents)} for the bigger box is added to your next payment.`);
+      lines.push(`Your ${o.nextDeliveryLabel} delivery is already paid at your ${was} plan's price, so ${money(o.change.adjustCents)} for the bigger box is added to your next payment.`);
     } else if (o.change.adjustCents < 0) {
-      lines.push(`Your ${o.nextDeliveryLabel} delivery is already paid at your current plan's price, so ${money(o.change.adjustCents)} comes off your next payment.`);
+      lines.push(`Your ${o.nextDeliveryLabel} delivery is already paid at your ${was} plan's price, so ${money(o.change.adjustCents)} comes off your next payment.`);
     } else {
       lines.push(`Your ${o.nextDeliveryLabel} delivery moves to the new plan with nothing extra to pay.`);
     }
   } else if (o.nextDeliveryLabel) {
-    lines.push(`Your ${o.nextDeliveryLabel} delivery is already locked on your current plan. The new plan starts with the delivery after it.`);
+    lines.push(`Your ${o.nextDeliveryLabel} delivery is already locked on your ${was} plan. The new plan starts with the delivery after it.`);
   }
   if (o.nextDeliveryOpen && o.pickedNow != null && o.pickedNow > o.newMeals) {
     const over = o.pickedNow - o.newMeals;
