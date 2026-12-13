@@ -61,6 +61,12 @@ describe("telling the kitchen about a customer cancel", () => {
     const n = canceledNotice({ customerName: "Maria Blanc", planName: "Pro", finalLabels: ["Wed, Dec 23"], made: 0 });
     expect(n.lines[1]).toContain("could not be set up automatically. Please contact them");
   });
+  it("says when a smaller-plan credit was refunded, and that it comes out of the kitchen's balance", () => {
+    const n = canceledNotice({ customerName: "Maria Blanc", planName: "Starter", finalLabels: ["Wed, Dec 23"], made: 1, refundedCents: 4750 });
+    expect(n.lines[2]).toContain("$47.50 was refunded to their card.");
+    expect(n.lines[2]).toContain("comes out of your Stripe balance");
+    expect(canceledNotice({ customerName: "Maria Blanc", planName: "Starter", finalLabels: [], made: 0, refundedCents: 0 }).lines).toHaveLength(2);
+  });
   it("nothing owed", () => {
     const n = canceledNotice({ customerName: "Maria Blanc", planName: "Pro", finalLabels: [], made: 0 });
     expect(n.lines[1]).toBe("No delivery is owed to them.");

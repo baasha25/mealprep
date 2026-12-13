@@ -17,7 +17,8 @@ import { editableDeliveryDates, planChangeContextFor, applyPlanChange } from "@/
 import { nounsFor } from "@/lib/nouns";
 import { cancelSummary } from "@/lib/cancel-final-delivery";
 import { planChangedNotice, canceledNotice } from "@/lib/owner-sub-notice";
-import { sendOwnerSubscriptionNotice } from "@/lib/email";
+import { sendOwnerSubscriptionNotice, sendSubscriptionRefund } from "@/lib/email";
+import { creditRefundAtCancel } from "@/lib/cancel-balance";
 import { planCancel, cancelForCustomer } from "@/lib/cancel-final-delivery-run";
 import {
   upcomingDeliveries,
@@ -145,11 +146,18 @@ export async function previewCancel(subscriptionId: string): Promise<CancelPrevi
   const { sub } = owned;
   if (sub.status === "canceled") return { ok: false, message: "This subscription is already canceled." };
   try {
-    const [plan, settings] = await Promise.all([
+    const [plan, settings, refundCents] = await Promise.all([
       planCancel(sub, { noBilling: await plansNotBilled(sub.businessId) }),
       db.businessSettings.findUnique({ where: { businessId: sub.businessId }, select: { itemNoun: true } }),
+      // A smaller-plan credit that would go back to their card. Never blocks the preview.
+      sub.stripeSubscriptionId
+        ? creditRefundAtCancel({ subscriptionId: sub.id, stripeSubscriptionId: sub.stripeSubscriptionId }).catch((err) => {
+            console.error(`[cancel] refund preview failed for ${subscriptionId}:`, err);
+            return 0;
+          })
+        : 0,
     ]);
-    return { ok: true, lines: cancelSummary({ finalLabels: plan.finalLabels, lockedLabels: plan.lockedLabels, pickedMeals: plan.pickedMeals, extrasCents: plan.extrasCents, noun: nounsFor(settings?.itemNoun) }) };
+    return { ok: true, lines: cancelSummary({ finalLabels: plan.finalLabels, lockedLabels: plan.lockedLabels, pickedMeals: plan.pickedMeals, extrasCents: plan.extrasCents, refundCents, noun: nounsFor(settings?.itemNoun) }) };
   } catch (err) {
     console.error(`[cancel] preview failed for ${subscriptionId}:`, err);
     return { ok: false, message: CANCEL_CHECK_FAILED };
@@ -170,8 +178,9 @@ export async function cancelSubscription(subscriptionId: string): Promise<SubAct
 
   const done = await cancelForCustomer(sub, { noBilling: await plansNotBilled(sub.businessId) });
   if (!done.ok) return { ok: false, message: CANCEL_CHECK_FAILED };
-  const { plan, made } = done;
+  const { plan, made, refundedCents } = done;
   revalidatePath("/store/[slug]/account", "page");
+  const refundTail = refundedCents > 0 ? ` ${formatCents(refundedCents)} is refunded to your card.` : "";
 
   // Tell the kitchen: a customer cancelling is something it should hear about
   // the same day, and a paid-for last delivery lands in its Orders.
@@ -180,18 +189,33 @@ export async function cancelSubscription(subscriptionId: string): Promise<SubAct
     businessId: sub.businessId,
     customerName: owned.customer.name,
     customerEmail: owned.customer.email,
-    ...canceledNotice({ customerName: owned.customer.name, planName: planRow?.name ?? "meal", finalLabels: plan.finalLabels, made }),
+    ...canceledNotice({ customerName: owned.customer.name, planName: planRow?.name ?? "meal", finalLabels: plan.finalLabels, made, refundedCents }),
   });
+  // Tell the customer a refund is on its way to their card, and why.
+  if (refundedCents > 0 && owned.customer.email) {
+    const kitchen = await db.business.findUnique({ where: { id: sub.businessId }, select: { name: true, brandColor: true } });
+    if (kitchen) {
+      await sendSubscriptionRefund({
+        to: owned.customer.email,
+        businessId: sub.businessId,
+        businessName: kitchen.name,
+        brandColor: kitchen.brandColor,
+        customerName: owned.customer.name,
+        amountCents: refundedCents,
+        note: "You moved to a smaller plan after your last payment, which was at the bigger plan's price. Your plan is now cancelled, so the difference comes back to your card instead of off your next payment.",
+      }).catch((err) => console.error(`[cancel] refund email failed for ${subscriptionId}:`, err));
+    }
+  }
 
   if (plan.finalDates.length && made === 0) {
     console.error(`[cancel] ${subscriptionId}: a paid-for delivery could not be made (${plan.finalLabels.join(", ")})`);
-    return { ok: true, message: "Your plan is cancelled. We couldn't set up your paid-for delivery automatically, so please contact the kitchen about it." };
+    return { ok: true, message: "Your plan is cancelled. We couldn't set up your paid-for delivery automatically, so please contact the kitchen about it." + refundTail };
   }
   if (made > 0) {
     const labels = plan.finalLabels.length > 1 ? `${plan.finalLabels.slice(0, -1).join(", ")} and ${plan.finalLabels[plan.finalLabels.length - 1]}` : plan.finalLabels[0];
-    return { ok: true, message: `Your plan is cancelled. Your ${labels} ${plan.finalLabels.length > 1 ? "deliveries" : "delivery"} will still come.` };
+    return { ok: true, message: `Your plan is cancelled. Your ${labels} ${plan.finalLabels.length > 1 ? "deliveries" : "delivery"} will still come.${refundTail}` };
   }
-  return { ok: true, message: "Your subscription has been canceled." };
+  return { ok: true, message: `Your subscription has been canceled.${refundTail}` };
 }
 
 export async function skipNextDelivery(subscriptionId: string): Promise<SubActionResult> {

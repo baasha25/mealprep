@@ -100,9 +100,10 @@ export async function recoverLostExtras(subscriptionId: string, opts: { exceptOr
  * paused plan's final invoice would be voided), drops pending extras for
  * deliveries that are being cancelled with it, puts back any extras a pause
  * swallowed, settles the customer's balance, then cancels with one final invoice. With nothing owed, Stripe
- * raises no invoice. Throws only if the cancel itself fails.
+ * raises no invoice. Throws only if the cancel itself fails. `refundedCents` is a
+ * smaller-plan credit sent back to the customer's card (customer cancel only).
  */
-export async function cancelPlanCollectingExtras(opts: { subscriptionId: string; stripeSubscriptionId: string; cancelledOrderIds?: readonly string[]; /** The customer cancelled (their paid-for delivery still goes out), not the kitchen. */ customerCancel?: boolean }): Promise<void> {
+export async function cancelPlanCollectingExtras(opts: { subscriptionId: string; stripeSubscriptionId: string; cancelledOrderIds?: readonly string[]; /** The customer cancelled (their paid-for delivery still goes out), not the kitchen. */ customerCancel?: boolean }): Promise<{ refundedCents: number }> {
   const id = opts.stripeSubscriptionId;
   try {
     const s = await stripe.subscriptions.retrieve(id);
@@ -121,7 +122,12 @@ export async function cancelPlanCollectingExtras(opts: { subscriptionId: string;
   await recoverLostExtras(opts.subscriptionId, { exceptOrderIds: opts.cancelledOrderIds }).catch((err) => console.error("[extras] recovery before cancel failed:", err));
   // Amounts waiting on the next plan payment (which a cancel removes): a
   // bigger-plan difference goes onto the final invoice if that bigger box was
-  // made; a skip credit is cleared when the customer cancels.
-  await settleBalanceBeforeCancel(opts).catch((err) => console.error("[cancel] settling the balance before cancel failed:", err));
+  // made; a skip credit is cleared when the customer cancels, and a smaller-plan
+  // credit is refunded to their card.
+  const settled = await settleBalanceBeforeCancel(opts).catch((err) => {
+    console.error("[cancel] settling the balance before cancel failed:", err);
+    return null;
+  });
   await stripe.subscriptions.cancel(id, { invoice_now: true });
+  return { refundedCents: settled?.refundedCents ?? 0 };
 }

@@ -75,33 +75,54 @@ export type BalanceEntry = { kind: string | null | undefined; amountCents: numbe
  *                         kitchen decides refunds).
  *   bigger-plan amount  — collected on the final invoice if that bigger box was
  *                         made, cleared if it never was.
- *   smaller-plan credit — left as a credit.
+ *   smaller-plan credit — the customer paid for a delivery at the old, higher
+ *                         price and it was (or will be) made at the smaller
+ *                         size. With no next payment to take it off, it is
+ *                         refunded to their card when the CUSTOMER cancels
+ *                         (`refundSmallerPlanCredit`); left as a credit on an
+ *                         owner cancel, where the kitchen decides refunds.
  *
  * `entries` are the balance entries that make up the whole balance, or null
  * when it holds anything we don't recognise (then nothing is touched).
- * Returns `offsetCents` (a balance transaction to add; 0 = none) and
- * `collectCents` (an invoice line for the final invoice; 0 = none).
+ * Returns `offsetCents` (a balance transaction to add; 0 = none),
+ * `collectCents` (an invoice line for the final invoice; 0 = none) and
+ * `refundCents` (to send back to the card; 0 = none; already included in
+ * `offsetCents`, which takes the credit off the balance).
  */
-export function balanceAtCancel(o: { entries: readonly BalanceEntry[] | null; clearSkipCredits: boolean; biggerBoxMade: boolean }): { offsetCents: number; collectCents: number } {
-  if (!o.entries?.length) return { offsetCents: 0, collectCents: 0 };
+export function balanceAtCancel(o: { entries: readonly BalanceEntry[] | null; clearSkipCredits: boolean; biggerBoxMade: boolean; refundSmallerPlanCredit?: boolean }): { offsetCents: number; collectCents: number; refundCents: number } {
+  if (!o.entries?.length) return { offsetCents: 0, collectCents: 0, refundCents: 0 };
   let plan = 0;
   let skip = 0;
   for (const e of o.entries) {
     if (e.kind === "plan_change") plan += e.amountCents;
     else if (e.kind === "skip_credit") skip += e.amountCents;
-    else return { offsetCents: 0, collectCents: 0 };
+    else return { offsetCents: 0, collectCents: 0, refundCents: 0 };
   }
   // An owner cancel leaves skip credits alone, and then only a clean bigger-plan
   // balance is settled (a credit left behind would otherwise pay the final invoice).
-  if (!o.clearSkipCredits && skip !== 0) return { offsetCents: 0, collectCents: 0 };
+  if (!o.clearSkipCredits && skip !== 0) return { offsetCents: 0, collectCents: 0, refundCents: 0 };
   let offset = 0;
   let collect = 0;
+  let refund = 0;
   if (o.clearSkipCredits && skip < 0) offset += -skip;
   if (plan > 0) {
     offset -= plan;
     if (o.biggerBoxMade) collect = plan;
+  } else if (plan < 0 && o.refundSmallerPlanCredit) {
+    offset += -plan;
+    refund = -plan;
   }
-  return { offsetCents: offset, collectCents: collect };
+  return { offsetCents: offset, collectCents: collect, refundCents: refund };
+}
+
+/**
+ * How much of a smaller-plan credit can go back to the card: never more than
+ * is left un-refunded on the payment it came from (the kitchen may already
+ * have refunded that payment itself).
+ */
+export function creditRefundCents(o: { owedCents: number; chargeAmountCents: number; chargeRefundedCents: number }): number {
+  const left = Math.max(0, Math.floor(o.chargeAmountCents) - Math.max(0, Math.floor(o.chargeRefundedCents)));
+  return Math.max(0, Math.min(Math.floor(o.owedCents), left));
 }
 
 const money = (cents: number) => `$${(Math.abs(cents) / 100).toFixed(2)}`;
@@ -116,6 +137,8 @@ export function cancelSummary(o: {
   pickedMeals: number;
   /** Extra meals beyond the plan on the final deliveries, and what they cost. */
   extrasCents?: number;
+  /** A smaller-plan credit that goes back to their card (0 = none). */
+  refundCents?: number;
   noun?: { one: string; many: string };
 }): string[] {
   const n = o.noun ?? { one: "meal", many: "meals" };
@@ -135,5 +158,6 @@ export function cancelSummary(o: {
     if (o.lockedLabels?.length) lines.push(`Your ${list(o.lockedLabels)} ${o.lockedLabels.length > 1 ? "deliveries are" : "delivery is"} already locked in and will still come.`);
     lines.push("Your plan ends now and nothing more is charged.");
   }
+  if ((o.refundCents ?? 0) > 0) lines.push(`${money(o.refundCents!)} is refunded to your card: your last payment was at your old, bigger plan's price.`);
   return lines;
 }

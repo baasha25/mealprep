@@ -740,7 +740,7 @@ export async function sendPlanChangedByKitchen(opts: { to: string; businessId?: 
 }
 
 /** Kitchen refunded the subscriber's last payment from the dashboard. */
-export async function sendSubscriptionRefund(opts: { to: string; businessId?: string; businessName: string; brandColor?: string; customerName: string; amountCents: number }): Promise<void> {
+export async function sendSubscriptionRefund(opts: { to: string; businessId?: string; businessName: string; brandColor?: string; customerName: string; amountCents: number; /** Why, in one sentence (plain text). */ note?: string }): Promise<void> {
   await send({
     to: opts.to,
     businessId: opts.businessId,
@@ -750,6 +750,7 @@ export async function sendSubscriptionRefund(opts: { to: string; businessId?: st
     heading: `Refund issued · ${formatCents(opts.amountCents)}`,
     bodyHtml: `
       <p style="margin:0 0 14px;color:${INK};font-size:14px;">Hi ${escapeHtml(opts.customerName.split(" ")[0] || "there")}, ${escapeHtml(opts.businessName)} has refunded ${formatCents(opts.amountCents)} to your card. It usually shows on your statement within 5 to 10 business days.</p>
+      ${opts.note ? `<p style="margin:0 0 14px;color:${INK};font-size:14px;">${escapeHtml(opts.note)}</p>` : ""}
       <p style="margin:0;color:${SOFT};font-size:13px;">Questions? Just reply to this email.</p>`,
   });
 }

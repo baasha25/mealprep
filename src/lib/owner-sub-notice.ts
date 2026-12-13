@@ -73,6 +73,8 @@ export function canceledNotice(o: {
   finalLabels: string[];
   /** How many of those were turned into orders at cancel. */
   made: number;
+  /** A smaller-plan credit sent back to their card at cancel (0 = none). */
+  refundedCents?: number;
 }): OwnerNotice {
   const lines = [`${o.customerName} cancelled their ${o.planName} plan from their account. No further plan payments will be taken.`];
   if (o.finalLabels.length && o.made === 0) {
@@ -81,6 +83,9 @@ export function canceledNotice(o: {
     lines.push(`They had already paid for their ${list(o.finalLabels)} ${o.finalLabels.length > 1 ? "deliveries" : "delivery"}, so ${o.finalLabels.length > 1 ? "those still go" : "it still goes"} out. The order${o.made > 1 ? "s are" : " is"} in Orders now.`);
   } else {
     lines.push("No delivery is owed to them.");
+  }
+  if ((o.refundedCents ?? 0) > 0) {
+    lines.push(`${formatCents(o.refundedCents!)} was refunded to their card. They had moved to a smaller plan after paying for their last delivery at the bigger plan's price, and with no next payment to take the difference off, it goes back to them. Like any refund, it comes out of your Stripe balance.`);
   }
   return { subject: `${o.customerName} cancelled their plan`, heading: "Plan cancelled", lines };
 }

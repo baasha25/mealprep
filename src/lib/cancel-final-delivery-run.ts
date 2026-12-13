@@ -171,11 +171,12 @@ export async function planCancel(sub: SubRow, opts: { noBilling: boolean; now?: 
  * Carry out a customer's cancel: make the deliveries they have already paid
  * for (now, ahead of the cut-off, with the meals they picked), end the plan,
  * and cancel it in Stripe with one final invoice for anything still owed
- * (extras in the last box, a bigger-plan difference). `made` is how many of
+ * (extras in the last box, a bigger-plan difference); a smaller-plan credit
+ * goes back to their card (`refundedCents`). `made` is how many of
  * the planned final deliveries now have an order. `ok: false` means the plan
  * could not be checked and nothing was changed.
  */
-export async function cancelForCustomer(sub: SubRow, opts: { noBilling: boolean }): Promise<{ ok: true; plan: CancelPlan; made: number } | { ok: false }> {
+export async function cancelForCustomer(sub: SubRow, opts: { noBilling: boolean }): Promise<{ ok: true; plan: CancelPlan; made: number; refundedCents: number } | { ok: false }> {
   const { materializeSubscriptionOrders } = await import("@/lib/subscription-orders-run");
   // Deliveries whose cut-off has passed become orders now, as the hourly run would.
   if (sub.status === "active") {
@@ -206,9 +207,14 @@ export async function cancelForCustomer(sub: SubRow, opts: { noBilling: boolean 
   }
 
   await db.subscription.update({ where: { id: sub.id }, data: { status: "canceled" } });
+  let refundedCents = 0;
   if (STRIPE_ENABLED && sub.stripeSubscriptionId) {
     const { cancelPlanCollectingExtras } = await import("@/lib/subscription-extras-recovery");
-    await cancelPlanCollectingExtras({ subscriptionId: sub.id, stripeSubscriptionId: sub.stripeSubscriptionId, customerCancel: true }).catch((err) => console.error(`[stripe] subscription cancel failed for ${sub.id}:`, err));
+    const done = await cancelPlanCollectingExtras({ subscriptionId: sub.id, stripeSubscriptionId: sub.stripeSubscriptionId, customerCancel: true }).catch((err) => {
+      console.error(`[stripe] subscription cancel failed for ${sub.id}:`, err);
+      return null;
+    });
+    refundedCents = done?.refundedCents ?? 0;
   }
-  return { ok: true, plan, made };
+  return { ok: true, plan, made, refundedCents };
 }
