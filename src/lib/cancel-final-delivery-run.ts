@@ -10,7 +10,7 @@ import { zoneForPostal, zoneDays, kitchenDaysWithZones, type ZoneLike } from "@/
 import { enabledDeliveryDays, sanitizePreferredDays } from "@/lib/delivery-days";
 import { dueDeliveryDates, extrasForDelivery, beyondPlanCents, parseNoPick } from "@/lib/subscription-orders";
 import { picksFromSnapshot, priceDeltaOf } from "@/lib/meal-options";
-import { countPaidCycles, countDeliveredCycles, finalDeliveryDates } from "@/lib/cancel-final-delivery";
+import { countPaidCycles, countDeliveredCycles, finalDeliveryDates, planCreditPaidByInvoice } from "@/lib/cancel-final-delivery";
 
 export type CancelPlan = {
   /** Deliveries that will still be made (already paid for), soonest first. */
@@ -57,8 +57,25 @@ export async function paidCyclesFromStripe(stripeSubscriptionId: string): Promis
     const invId = typeof inv === "string" ? inv : inv?.id ?? null;
     return invId ? invoiceIds.has(invId) : /^subscription/i.test(c.description ?? "");
   }).length;
+  // A plan invoice paid out of a smaller-plan credit (a credit bigger than the
+  // next payment) took no card money but was paid with the customer's own.
+  let fromPlanCredit = new Map<string, number>();
+  try {
+    const txs = await stripe.customers.listBalanceTransactions(customerId, { limit: 100 });
+    fromPlanCredit = planCreditPaidByInvoice(
+      txs.data.map((t) => ({
+        type: t.type,
+        kind: t.type === "adjustment" ? t.metadata?.kind ?? null : null,
+        amountCents: t.amount,
+        endingBalanceCents: t.ending_balance,
+        invoiceId: typeof t.invoice === "string" ? t.invoice : t.invoice?.id ?? null,
+      })),
+    );
+  } catch (err) {
+    console.error("[cancel] could not read the balance history; counting card payments only:", err);
+  }
   return countPaidCycles(
-    invoices.map((i) => ({ billingReason: i.billing_reason, amountPaidCents: i.amount_paid ?? 0, totalCents: i.total ?? 0 })),
+    invoices.map((i) => ({ billingReason: i.billing_reason, amountPaidCents: (i.amount_paid ?? 0) + (i.id ? fromPlanCredit.get(i.id) ?? 0 : 0), totalCents: i.total ?? 0 })),
     refunded,
   );
 }

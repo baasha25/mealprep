@@ -126,8 +126,9 @@ export function SubActions({ subscriptionId, customerName, status, planId, plans
               type="button"
               disabled={pending || canceled}
               onClick={() => {
-                if (!confirm(`Cancel ${customerName}'s plan now? No further charges; deliveries not yet out are cancelled too.`)) return;
-                start(async () => setNote(await cancelSubscriptionByOwner(subscriptionId)));
+                const owed = billing?.cancelRefundCents ?? 0;
+                if (!confirm(`Cancel ${customerName}'s plan now? No further charges; deliveries not yet out are cancelled too.${owed > 0 ? ` ${formatCents(owed)} they are owed from moving to a smaller plan is refunded to their card.` : ""}`)) return;
+                start(async () => { const r = await cancelSubscriptionByOwner(subscriptionId); setNote(r); if (r.ok) setBilling(await loadSubscriptionBilling(subscriptionId)); });
               }}
               className="w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-[12.5px] font-medium disabled:opacity-40"
               style={{ color: "var(--clay)", border: "1px solid color-mix(in srgb, var(--clay) 35%, transparent)" }}

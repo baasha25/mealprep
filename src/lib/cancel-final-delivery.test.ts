@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { countPaidCycles, countDeliveredCycles, finalDeliveryDates, balanceAtCancel, creditRefundCents, cancelSummary } from "./cancel-final-delivery";
+import { countPaidCycles, countDeliveredCycles, finalDeliveryDates, balanceAtCancel, planCreditPaidByInvoice, creditRefundCents, cancelSummary } from "./cancel-final-delivery";
 
 const day = (iso: string) => new Date(`${iso}T17:00:00Z`);
 const inv = (billingReason: string, totalCents: number, amountPaidCents: number) => ({ billingReason, totalCents, amountPaidCents });
@@ -91,8 +91,37 @@ describe("the customer's balance on a cancel", () => {
     const up = balanceAtCancel({ entries: [smaller, { kind: "plan_change", amountCents: -smaller.amountCents + 500 }], clearSkipCredits: true, biggerBoxMade: true, refundSmallerPlanCredit: true });
     expect(up).toEqual({ offsetCents: -500, collectCents: 500, refundCents: 0 });
   });
-  it("an owner cancel never refunds by itself: the credit stays", () => {
-    expect(balanceAtCancel({ entries: [smaller], clearSkipCredits: false, biggerBoxMade: true })).toEqual({ offsetCents: 0, collectCents: 0, refundCents: 0 });
+  it("an owner cancel refunds a smaller-plan credit too: it is owed whoever cancels", () => {
+    expect(balanceAtCancel({ entries: [smaller], clearSkipCredits: false, biggerBoxMade: true, refundSmallerPlanCredit: true })).toEqual({ offsetCents: 3360, collectCents: 0, refundCents: 3360 });
+  });
+  it("an owner cancel with a skip credit as well: the plan difference is refunded, the skip credit is left for the kitchen", () => {
+    const r = balanceAtCancel({ entries: [skip, smaller], clearSkipCredits: false, biggerBoxMade: true, refundSmallerPlanCredit: true });
+    expect(r).toEqual({ offsetCents: 3360, collectCents: 0, refundCents: 3360 });
+    expect(skip.amountCents + smaller.amountCents + r.offsetCents).toBe(skip.amountCents);
+  });
+  it("a credit bigger than the next payment: what is left after that payment used some is refunded", () => {
+    // Newest first: Stripe used $57.50 of an $81.10 credit on the next plan invoice.
+    const entries = [{ kind: "applied", amountCents: 5750 }, { kind: "plan_change", amountCents: -8110 }];
+    expect(balanceAtCancel({ entries, clearSkipCredits: true, biggerBoxMade: true, refundSmallerPlanCredit: true })).toEqual({ offsetCents: 2360, collectCents: 0, refundCents: 2360 });
+    expect(balanceAtCancel({ entries, clearSkipCredits: false, biggerBoxMade: true, refundSmallerPlanCredit: true })).toEqual({ offsetCents: 2360, collectCents: 0, refundCents: 2360 });
+  });
+  it("a payment uses up a skip credit before plan credit", () => {
+    // Smaller plan (-47.50), then a skip (-57.50), then the next invoice took 57.50.
+    const entries = [{ kind: "applied", amountCents: 5750 }, { kind: "skip_credit", amountCents: -5750 }, { kind: "plan_change", amountCents: -4750 }];
+    expect(balanceAtCancel({ entries, clearSkipCredits: true, biggerBoxMade: false, refundSmallerPlanCredit: true })).toEqual({ offsetCents: 4750, collectCents: 0, refundCents: 4750 });
+  });
+  it("a skip credit added AFTER a payment used plan credit is not mistaken for used", () => {
+    // Plan credit -81.10, an invoice took 57.50 of it, then the customer skipped (-57.50).
+    const entries = [{ kind: "skip_credit", amountCents: -5750 }, { kind: "applied", amountCents: 5750 }, { kind: "plan_change", amountCents: -8110 }];
+    const customer = balanceAtCancel({ entries, clearSkipCredits: true, biggerBoxMade: false, refundSmallerPlanCredit: true });
+    expect(customer).toEqual({ offsetCents: 5750 + 2360, collectCents: 0, refundCents: 2360 });
+    const owner = balanceAtCancel({ entries, clearSkipCredits: false, biggerBoxMade: false, refundSmallerPlanCredit: true });
+    expect(owner).toEqual({ offsetCents: 2360, collectCents: 0, refundCents: 2360 });
+  });
+  it("does not guess when Stripe added a charge to an invoice, or the history is not understood", () => {
+    expect(balanceAtCancel({ entries: [{ kind: "applied", amountCents: -500 }, smaller], clearSkipCredits: true, biggerBoxMade: true, refundSmallerPlanCredit: true })).toEqual({ offsetCents: 0, collectCents: 0, refundCents: 0 });
+    expect(balanceAtCancel({ entries: [{ kind: "applied", amountCents: 1000 }, bigger], clearSkipCredits: true, biggerBoxMade: true, refundSmallerPlanCredit: true })).toEqual({ offsetCents: 0, collectCents: 0, refundCents: 0 });
+    expect(balanceAtCancel({ entries: [{ kind: "cancel_settlement", amountCents: 100 }, smaller], clearSkipCredits: true, biggerBoxMade: true, refundSmallerPlanCredit: true })).toEqual({ offsetCents: 0, collectCents: 0, refundCents: 0 });
   });
   it("a refund is capped by what is left on the payment it came from", () => {
     expect(creditRefundCents({ owedCents: 4750, chargeAmountCents: 10500, chargeRefundedCents: 0 })).toBe(4750);
@@ -107,6 +136,46 @@ describe("the customer's balance on a cancel", () => {
     expect(balanceAtCancel({ entries: [skip, { kind: null, amountCents: 500 }], clearSkipCredits: true, biggerBoxMade: true })).toEqual({ offsetCents: 0, collectCents: 0, refundCents: 0 });
     expect(balanceAtCancel({ entries: null, clearSkipCredits: true, biggerBoxMade: true })).toEqual({ offsetCents: 0, collectCents: 0, refundCents: 0 });
     expect(balanceAtCancel({ entries: [], clearSkipCredits: true, biggerBoxMade: true })).toEqual({ offsetCents: 0, collectCents: 0, refundCents: 0 });
+  });
+});
+
+describe("plan invoices paid out of a smaller-plan credit", () => {
+  const adj = (kind: string, amountCents: number, endingBalanceCents: number) => ({ type: "adjustment", kind, amountCents, endingBalanceCents, invoiceId: null });
+  const applied = (invoiceId: string, amountCents: number, endingBalanceCents: number) => ({ type: "applied_to_invoice", kind: null, amountCents, endingBalanceCents, invoiceId });
+  it("a credit bigger than the next payment pays that invoice in full", () => {
+    const paid = planCreditPaidByInvoice([applied("in_2", 5750, -2360), adj("plan_change", -8110, -8110)]);
+    expect(paid.get("in_2")).toBe(5750);
+  });
+  it("counts as a paid cycle once added to the invoice's cash", () => {
+    const paid = planCreditPaidByInvoice([applied("in_2", 5750, -2360), adj("plan_change", -8110, -8110)]);
+    const invoices = [
+      { id: "in_1", billingReason: "subscription_create", totalCents: 13860, amountPaidCents: 13860 },
+      { id: "in_2", billingReason: "subscription_cycle", totalCents: 5750, amountPaidCents: 0 },
+    ];
+    expect(countPaidCycles(invoices)).toBe(1);
+    expect(countPaidCycles(invoices.map((i) => ({ ...i, amountPaidCents: i.amountPaidCents + (paid.get(i.id) ?? 0) })))).toBe(2);
+  });
+  it("an invoice a skip credit covered still does not count", () => {
+    expect(planCreditPaidByInvoice([applied("in_2", 11200, 0), adj("skip_credit", -11200, -11200)]).size).toBe(0);
+  });
+  it("skip credit is used first, plan credit pays only the rest", () => {
+    // -47.50 plan, -57.50 skip, invoice of 67.50 (plan + an extra): 57.50 from skip, 10.00 from plan credit.
+    const paid = planCreditPaidByInvoice([applied("in_2", 6750, -3750), adj("skip_credit", -5750, -10500), adj("plan_change", -4750, -4750)]);
+    expect(paid.get("in_2")).toBe(1000);
+  });
+  it("starts again each time the balance returns to zero, and spreads over several invoices", () => {
+    const paid = planCreditPaidByInvoice([
+      applied("in_4", 1000, 0),
+      applied("in_3", 2000, -1000),
+      adj("plan_change", -3000, -3000),
+      applied("in_2", 11200, 0),
+      adj("skip_credit", -11200, -11200),
+    ]);
+    expect([...paid.entries()]).toEqual([["in_3", 2000], ["in_4", 1000]]);
+  });
+  it("ignores history that does not start from zero until it next reaches zero", () => {
+    const paid = planCreditPaidByInvoice([applied("in_9", 500, 0), adj("plan_change", -500, -500), applied("in_8", 4000, 0), adj("plan_change", -1000, -4000)]);
+    expect([...paid.entries()]).toEqual([["in_9", 500]]);
   });
 });
 

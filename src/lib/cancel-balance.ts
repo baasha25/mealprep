@@ -35,7 +35,7 @@ async function balancePlanAtCancel(opts: Opts, allowRefund: boolean) {
     });
     biggerBoxMade = made > 0;
   }
-  const plan = balanceAtCancel({ entries: chain.entries, clearSkipCredits: Boolean(opts.customerCancel), biggerBoxMade, refundSmallerPlanCredit: allowRefund && Boolean(opts.customerCancel) });
+  const plan = balanceAtCancel({ entries: chain.entries, clearSkipCredits: Boolean(opts.customerCancel), biggerBoxMade, refundSmallerPlanCredit: allowRefund });
   return { plan, chain, customerId: customer.id, currency: s.currency || PLATFORM_CURRENCY };
 }
 
@@ -93,10 +93,10 @@ async function refundPlanCredit(opts: Opts, owedCents: number, chain: BalanceCha
   return amount;
 }
 
-/** What a customer's cancel would send back to their card for a smaller-plan credit. Reads only; 0 when nothing or unsure. */
-export async function creditRefundAtCancel(opts: { subscriptionId: string; stripeSubscriptionId: string }): Promise<number> {
+/** What a cancel (by the customer, or by the kitchen) would send back to the card for a smaller-plan credit. Reads only; 0 when nothing or unsure. */
+export async function creditRefundAtCancel(opts: { subscriptionId: string; stripeSubscriptionId: string; customerCancel: boolean }): Promise<number> {
   if (!STRIPE_ENABLED) return 0;
-  const found = await balancePlanAtCancel({ ...opts, customerCancel: true }, true);
+  const found = await balancePlanAtCancel(opts, true);
   if (!found || found.plan.refundCents <= 0) return 0;
   const charge = await lastPlanCharge(opts.stripeSubscriptionId);
   if (!charge) return 0;
@@ -115,10 +115,12 @@ export async function creditRefundAtCancel(opts: { subscriptionId: string; strip
  *   is the one that pays for their last delivery. Left in place it would also
  *   quietly pay the final invoice's extras, or their first payment if they
  *   came back.
- * - A smaller-plan credit, when the CUSTOMER cancels: refunded to their card
- *   and taken off the balance. They paid for a delivery at the old, higher
- *   price and it is made at the smaller size; with no next payment there is
- *   nothing left for the credit to come off.
+ * - A smaller-plan credit, whoever cancels: refunded to their card and taken
+ *   off the balance. They paid for a delivery at the old, higher price and it
+ *   was (or would have been) made at the smaller size; with no next payment
+ *   there is nothing left for the credit to come off. This includes what is
+ *   left of a credit that was bigger than the next payment. On a kitchen
+ *   cancel a skip credit beside it is still left for the kitchen to decide.
  *
  * Order matters. The refund goes out first and the balance is adjusted second:
  * if the refund fails, the credit is simply left where it was (as it always

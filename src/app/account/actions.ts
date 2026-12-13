@@ -151,7 +151,7 @@ export async function previewCancel(subscriptionId: string): Promise<CancelPrevi
       db.businessSettings.findUnique({ where: { businessId: sub.businessId }, select: { itemNoun: true } }),
       // A smaller-plan credit that would go back to their card. Never blocks the preview.
       sub.stripeSubscriptionId
-        ? creditRefundAtCancel({ subscriptionId: sub.id, stripeSubscriptionId: sub.stripeSubscriptionId }).catch((err) => {
+        ? creditRefundAtCancel({ subscriptionId: sub.id, stripeSubscriptionId: sub.stripeSubscriptionId, customerCancel: true }).catch((err) => {
             console.error(`[cancel] refund preview failed for ${subscriptionId}:`, err);
             return 0;
           })

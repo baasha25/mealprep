@@ -9,6 +9,7 @@ import { pickRefundableCharge, refundParamsFor, type ChargeLike } from "@/lib/su
 import { sendSubscriptionCanceledByKitchen, sendSubscriptionRefund, sendPlanChangedByKitchen } from "@/lib/email";
 import { planChangeContextFor, applyPlanChange } from "@/lib/plan-change-flow";
 import { ownerPlanChangePreview } from "@/lib/owner-sub-notice";
+import { creditRefundAtCancel } from "@/lib/cancel-balance";
 import { publicStoreUrls } from "@/lib/storefront";
 import { formatCents } from "@/lib/money";
 
@@ -16,6 +17,8 @@ export type OwnerSubResult = { ok: boolean; message: string };
 export type SubBilling = {
   lastPayment: { amountCents: number; refundedCents: number; date: string; chargeId: string } | null;
   stripe: boolean; // has a Stripe subscription at all
+  /** A smaller-plan credit that cancelling now would refund to the customer's card (0 = none). */
+  cancelRefundCents?: number;
 };
 
 // Owner-side control over a subscriber's plan. Subscription charges live on
@@ -51,9 +54,18 @@ export async function loadSubscriptionBilling(subscriptionId: string): Promise<S
     if (!customer) return { lastPayment: null, stripe: true };
     const charges = await stripe.charges.list({ customer, limit: 10 });
     const latest = [...charges.data].filter((c) => c.status === "succeeded").sort((a, b) => b.created - a.created)[0];
-    if (!latest) return { lastPayment: null, stripe: true };
+    // What a cancel would send back by itself, so the kitchen sees it before confirming.
+    const cancelRefundCents =
+      sub.status === "canceled"
+        ? 0
+        : await creditRefundAtCancel({ subscriptionId: sub.id, stripeSubscriptionId: sub.stripeSubscriptionId, customerCancel: false }).catch((err) => {
+            console.error("[owner-sub] cancel-refund preview failed:", err);
+            return 0;
+          });
+    if (!latest) return { lastPayment: null, stripe: true, cancelRefundCents };
     return {
       stripe: true,
+      cancelRefundCents,
       lastPayment: { amountCents: latest.amount, refundedCents: latest.amount_refunded, date: new Date(latest.created * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric" }), chargeId: latest.id },
     };
   } catch (err) {
@@ -71,9 +83,12 @@ export async function cancelSubscriptionByOwner(subscriptionId: string): Promise
   // Deliveries not yet out are cancelled with the plan (below); their extras are
   // dropped, while extras on deliveries already made are collected on a final invoice.
   const undelivered = await db.order.findMany({ where: { subscriptionId: sub.id, status: { in: ["paid", "in_production", "packed"] }, deliveryDate: { gt: new Date() } }, select: { id: true } });
+  let refundedCents = 0;
   if (STRIPE_ENABLED && sub.stripeSubscriptionId && !business.isDemo) {
     try {
-      await cancelPlanCollectingExtras({ subscriptionId: sub.id, stripeSubscriptionId: sub.stripeSubscriptionId, cancelledOrderIds: undelivered.map((o) => o.id) });
+      // A smaller-plan credit still waiting goes back to their card here: it is
+      // owed whoever cancels. Anything more is the kitchen's call (Refund last payment).
+      refundedCents = (await cancelPlanCollectingExtras({ subscriptionId: sub.id, stripeSubscriptionId: sub.stripeSubscriptionId, cancelledOrderIds: undelivered.map((o) => o.id) })).refundedCents;
     } catch (err) {
       const msg = String((err as Error)?.message ?? err);
       if (!/No such subscription|already been canceled|canceled subscription/i.test(msg)) {
@@ -89,9 +104,21 @@ export async function cancelSubscriptionByOwner(subscriptionId: string): Promise
   ]);
   if (sub.customer.email) {
     await sendSubscriptionCanceledByKitchen({ to: sub.customer.email, businessId: business.id, businessName: business.name, brandColor: business.brandColor, customerName: sub.customer.name, planName: sub.plan.name });
+    if (refundedCents > 0) {
+      await sendSubscriptionRefund({
+        to: sub.customer.email,
+        businessId: business.id,
+        businessName: business.name,
+        brandColor: business.brandColor,
+        customerName: sub.customer.name,
+        amountCents: refundedCents,
+        note: "You moved to a smaller plan after your last payment, which was at the bigger plan's price. Your plan is now cancelled, so the difference comes back to your card instead of off your next payment.",
+      }).catch((err) => console.error("[owner-sub] refund email failed:", err));
+    }
   }
   revalidatePath("/dashboard/subscriptions");
-  return { ok: true, message: `${sub.customer.name}'s ${sub.plan.name} plan is cancelled. No further charges.` };
+  const refundNote = refundedCents > 0 ? ` ${formatCents(refundedCents)} they were owed from moving to a smaller plan was refunded to their card.` : "";
+  return { ok: true, message: `${sub.customer.name}'s ${sub.plan.name} plan is cancelled. No further charges.${refundNote}` };
 }
 
 /** Refund the subscriber's most recent payment in full — reversing the transfer and the platform fee on Connect. */

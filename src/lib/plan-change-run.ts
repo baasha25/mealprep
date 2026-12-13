@@ -31,8 +31,9 @@ export type BalanceChain = { newestId: string; entries: { kind: string | null; a
 /**
  * The entries that make up the customer's whole balance: walks back from the
  * newest balance entry to the last time the balance was zero. Each entry keeps
- * the `kind` we stamped on it (plan_change, skip_credit); entries Stripe made
- * itself (a credit applied to an invoice) have no kind. Null when the balance
+ * the `kind` we stamped on it (plan_change, skip_credit); Stripe using part of
+ * the balance on an invoice is kind "applied"; anything else Stripe made itself
+ * has no kind. Null when the balance
  * is zero or can't be traced back to zero within the last 20 entries.
  */
 export async function balanceChain(customerId: string, balanceCents: number): Promise<BalanceChain | null> {
@@ -42,7 +43,7 @@ export async function balanceChain(customerId: string, balanceCents: number): Pr
   let expected = balanceCents;
   for (const t of list.data) {
     if (t.ending_balance !== expected) return null;
-    entries.push({ kind: t.type === "adjustment" ? t.metadata?.kind ?? null : null, amountCents: t.amount, created: t.created });
+    entries.push({ kind: t.type === "adjustment" ? t.metadata?.kind ?? null : t.type === "applied_to_invoice" ? "applied" : null, amountCents: t.amount, created: t.created });
     expected = t.ending_balance - t.amount;
     if (expected === 0) return { newestId: list.data[0].id, entries };
   }

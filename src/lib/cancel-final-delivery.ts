@@ -20,7 +20,9 @@ export type CycleInvoice = { billingReason: string | null | undefined; amountPai
 /**
  * Plan payments that count as a paid cycle. A cycle invoice a skip credit
  * covered comes to $0 (or to extras only) and does not count: the customer
- * paid nothing new for it. Half the invoice or more in real money counts.
+ * paid nothing new for it. Half the invoice or more in real money counts;
+ * the caller adds what a smaller-plan credit paid (planCreditPaidByInvoice)
+ * to `amountPaidCents`, since that is the customer's own money too.
  */
 export function countPaidCycles(invoices: readonly CycleInvoice[], refundedCycles = 0): number {
   const paid = invoices.filter((i) => {
@@ -76,31 +78,48 @@ export type BalanceEntry = { kind: string | null | undefined; amountCents: numbe
  *   bigger-plan amount  — collected on the final invoice if that bigger box was
  *                         made, cleared if it never was.
  *   smaller-plan credit — the customer paid for a delivery at the old, higher
- *                         price and it was (or will be) made at the smaller
- *                         size. With no next payment to take it off, it is
- *                         refunded to their card when the CUSTOMER cancels
- *                         (`refundSmallerPlanCredit`); left as a credit on an
- *                         owner cancel, where the kitchen decides refunds.
+ *                         price and it was (or would have been) made at the
+ *                         smaller size. With no next payment to take it off,
+ *                         it is refunded to their card (`refundSmallerPlanCredit`),
+ *                         whoever cancels: it is owed either way.
  *
- * `entries` are the balance entries that make up the whole balance, or null
- * when it holds anything we don't recognise (then nothing is touched).
+ * `entries` are the balance entries that make up the whole balance, NEWEST
+ * FIRST (as balanceChain returns them), or null when the balance can't be
+ * traced. An entry of kind "applied" is Stripe using part of a credit to pay a
+ * plan invoice (a credit bigger than the next payment): it uses up skip credits
+ * first, as they exist to make that payment $0, then plan credit; what is left
+ * is settled as above. Anything else we don't recognise means nothing is touched.
+ *
  * Returns `offsetCents` (a balance transaction to add; 0 = none),
  * `collectCents` (an invoice line for the final invoice; 0 = none) and
  * `refundCents` (to send back to the card; 0 = none; already included in
  * `offsetCents`, which takes the credit off the balance).
  */
 export function balanceAtCancel(o: { entries: readonly BalanceEntry[] | null; clearSkipCredits: boolean; biggerBoxMade: boolean; refundSmallerPlanCredit?: boolean }): { offsetCents: number; collectCents: number; refundCents: number } {
-  if (!o.entries?.length) return { offsetCents: 0, collectCents: 0, refundCents: 0 };
+  const nothing = { offsetCents: 0, collectCents: 0, refundCents: 0 };
+  if (!o.entries?.length) return nothing;
   let plan = 0;
   let skip = 0;
-  for (const e of o.entries) {
+  // Oldest first: a credit can only be used up by an invoice that came after it.
+  for (const e of [...o.entries].reverse()) {
     if (e.kind === "plan_change") plan += e.amountCents;
     else if (e.kind === "skip_credit") skip += e.amountCents;
-    else return { offsetCents: 0, collectCents: 0, refundCents: 0 };
+    else if (e.kind === "applied") {
+      // Only a credit being used up is understood; a charge added to an invoice is not.
+      if (e.amountCents <= 0 || plan > 0 || skip > 0) return nothing;
+      const fromSkip = Math.min(e.amountCents, -skip);
+      skip += fromSkip;
+      plan += e.amountCents - fromSkip;
+      if (plan > 0) return nothing;
+    } else return nothing;
   }
-  // An owner cancel leaves skip credits alone, and then only a clean bigger-plan
-  // balance is settled (a credit left behind would otherwise pay the final invoice).
-  if (!o.clearSkipCredits && skip !== 0) return { offsetCents: 0, collectCents: 0, refundCents: 0 };
+  // An owner cancel leaves skip credits alone (the kitchen decides refunds).
+  // With one on the balance a bigger-plan amount can't be collected (the credit
+  // would just pay the final invoice), but a smaller-plan credit still goes back.
+  if (!o.clearSkipCredits && skip !== 0) {
+    if (plan < 0 && o.refundSmallerPlanCredit) return { offsetCents: -plan, collectCents: 0, refundCents: -plan };
+    return nothing;
+  }
   let offset = 0;
   let collect = 0;
   let refund = 0;
@@ -113,6 +132,46 @@ export function balanceAtCancel(o: { entries: readonly BalanceEntry[] | null; cl
     refund = -plan;
   }
   return { offsetCents: offset, collectCents: collect, refundCents: refund };
+}
+
+export type BalanceTx = { type: string; kind: string | null | undefined; amountCents: number; endingBalanceCents: number; invoiceId: string | null };
+
+/**
+ * How much of each plan invoice was paid out of a smaller-plan credit. That is
+ * the customer's own money (they overpaid an earlier delivery), so it counts
+ * toward a paid cycle just as a card payment does; a skip credit does not.
+ * `newestFirst` is the customer's balance history as Stripe lists it. Skip
+ * credits are used up first, as in balanceAtCancel. History that does not
+ * start from a zero balance is ignored until the balance next returns to zero.
+ */
+export function planCreditPaidByInvoice(newestFirst: readonly BalanceTx[]): Map<string, number> {
+  const out = new Map<string, number>();
+  const txs = [...newestFirst].reverse();
+  if (!txs.length) return out;
+  let known = txs[0].endingBalanceCents - txs[0].amountCents === 0;
+  let plan = 0;
+  let skip = 0;
+  let other = 0;
+  for (const t of txs) {
+    if (known) {
+      if (t.type === "adjustment" && t.kind === "plan_change") plan += t.amountCents;
+      else if (t.type === "adjustment" && t.kind === "skip_credit") skip += t.amountCents;
+      else if (t.type === "applied_to_invoice" && t.amountCents > 0 && other === 0 && plan <= 0 && skip <= 0) {
+        const fromSkip = Math.min(t.amountCents, -skip);
+        skip += fromSkip;
+        const fromPlan = Math.min(t.amountCents - fromSkip, -plan);
+        plan += fromPlan;
+        if (fromPlan > 0 && t.invoiceId) out.set(t.invoiceId, (out.get(t.invoiceId) ?? 0) + fromPlan);
+      } else other += t.amountCents;
+    }
+    if (t.endingBalanceCents === 0) {
+      known = true;
+      plan = 0;
+      skip = 0;
+      other = 0;
+    }
+  }
+  return out;
 }
 
 /**
