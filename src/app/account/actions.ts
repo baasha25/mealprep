@@ -18,6 +18,8 @@ import { planChange, planChangeSummary } from "@/lib/plan-change";
 import { stripePlanLine, applyStripePlanChange, balanceIsOnlyPlanChanges, type StripePlanLine } from "@/lib/plan-change-run";
 import { nounsFor } from "@/lib/nouns";
 import { cancelSummary } from "@/lib/cancel-final-delivery";
+import { planChangedNotice, canceledNotice } from "@/lib/owner-sub-notice";
+import { sendOwnerSubscriptionNotice } from "@/lib/email";
 import { planCancel, cancelForCustomer } from "@/lib/cancel-final-delivery-run";
 import {
   currentCycleDeliveries,
@@ -173,6 +175,16 @@ export async function cancelSubscription(subscriptionId: string): Promise<SubAct
   if (!done.ok) return { ok: false, message: CANCEL_CHECK_FAILED };
   const { plan, made } = done;
   revalidatePath("/store/[slug]/account", "page");
+
+  // Tell the kitchen: a customer cancelling is something it should hear about
+  // the same day, and a paid-for last delivery lands in its Orders.
+  const planRow = await db.plan.findUnique({ where: { id: sub.planId }, select: { name: true } });
+  await sendOwnerSubscriptionNotice({
+    businessId: sub.businessId,
+    customerName: owned.customer.name,
+    customerEmail: owned.customer.email,
+    ...canceledNotice({ customerName: owned.customer.name, planName: planRow?.name ?? "meal", finalLabels: plan.finalLabels, made }),
+  });
 
   if (plan.finalDates.length && made === 0) {
     console.error(`[cancel] ${subscriptionId}: a paid-for delivery could not be made (${plan.finalLabels.join(", ")})`);
@@ -551,7 +563,7 @@ async function planChangeContext(input: { subscriptionId: string; planId: string
     pickedNow = picks._sum.qty ?? 0;
   }
   const lines = planChangeSummary({ change, newPlanName: newPlan.name, newMeals: newPlan.mealsPerWeek, everyLabel: intervalCount === 2 ? "2 weeks" : "week", nextDeliveryLabel, nextDeliveryOpen, noun: nounsFor(settings?.itemNoun), pickedNow });
-  return { ok: true as const, sub, oldPlan, newPlan, business, line, change, intervalCount, nextDeliveryLabel, lines };
+  return { ok: true as const, sub, oldPlan, newPlan, business, line, change, intervalCount, nextDeliveryLabel, nextDeliveryOpen, noun: nounsFor(settings?.itemNoun).many, lines };
 }
 
 /** What changing to this plan would do to the customer's payments. Changes nothing. */
@@ -593,6 +605,16 @@ export async function changePlan(input: { subscriptionId: string; planId: string
   }
 
   revalidatePath("/store/[slug]/account", "page");
+  // Tell the kitchen: the size of this customer's box has changed.
+  const who = await db.customer.findUnique({ where: { id: sub.customerId }, select: { name: true, email: true } });
+  if (who) {
+    await sendOwnerSubscriptionNotice({
+      businessId: sub.businessId,
+      customerName: who.name,
+      customerEmail: who.email,
+      ...planChangedNotice({ customerName: who.name, oldPlan, newPlan, adjustCents: change.adjustCents, nextDeliveryLabel: ctx.nextDeliveryOpen ? nextDeliveryLabel : null, noun: ctx.noun }),
+    });
+  }
   const tail = change.adjustCents > 0 ? ` ${formatCents(change.adjustCents)} is added to your next payment.` : change.adjustCents < 0 ? ` ${formatCents(-change.adjustCents)} comes off your next payment.` : "";
   return { ok: true, message: `You're now on ${newPlan.name}.${tail}` };
 }

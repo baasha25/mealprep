@@ -309,6 +309,33 @@ export async function sendOwnerNewOrder(orderId: string): Promise<void> {
   });
 }
 
+/**
+ * Tell the kitchen that a subscriber changed their plan size or cancelled from
+ * their own account (wording from owner-sub-notice.ts). Goes to every owner
+ * login on the kitchen. Gated + never throws.
+ */
+export async function sendOwnerSubscriptionNotice(opts: { businessId: string; subject: string; heading: string; customerName: string; customerEmail: string; lines: string[] }): Promise<void> {
+  try {
+    const business = await db.business.findUnique({ where: { id: opts.businessId }, select: { name: true, brandColor: true, users: { where: { role: "owner" }, select: { email: true } } } });
+    const to = [...new Set((business?.users ?? []).map((u) => u.email).filter(Boolean))];
+    if (!business || to.length === 0) return;
+    await send({
+      to,
+      businessId: opts.businessId,
+      subject: `${opts.subject} — ${business.name}`,
+      businessName: business.name,
+      brandColor: business.brandColor,
+      heading: opts.heading,
+      subheading: `${escapeHtml(opts.customerName)} · ${escapeHtml(opts.customerEmail)}`,
+      bodyHtml: `
+        ${opts.lines.map((l) => `<p style="margin:0 0 12px;color:${INK};font-size:14px;">${escapeHtml(l)}</p>`).join("")}
+        <a href="${APP_URL}/dashboard/subscriptions" style="display:inline-block;margin-top:8px;background:${business.brandColor || "#2f4536"};color:#f4f2ec;text-decoration:none;font-size:14px;font-weight:500;padding:10px 18px;border-radius:8px;">Open Subscriptions</a>`,
+    });
+  } catch (err) {
+    console.error("[email] owner subscription notice failed:", err);
+  }
+}
+
 /** "Thursday, November 26 at 3:00 PM" in the kitchen's time zone. */
 function whenLabel(d: Date, tz?: string | null): string {
   return new Intl.DateTimeFormat("en-US", { timeZone: tz || "America/Toronto", weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }).format(d);
