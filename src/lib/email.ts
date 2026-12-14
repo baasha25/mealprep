@@ -861,7 +861,11 @@ export async function sendDeliveryDayReminder(opts: {
   });
 }
 
-/** Sent to a gift-card recipient when the kitchen issues one with their email. */
+/**
+ * Sent to a gift-card recipient: when the kitchen issues one with their email,
+ * or when someone buys one for them on the storefront (then it says who from,
+ * with their note).
+ */
 export async function sendGiftCard(opts: {
   to: string;
   businessName: string;
@@ -870,20 +874,93 @@ export async function sendGiftCard(opts: {
   code: string;
   amountLabel: string;
   storeUrl: string;
+  recipientName?: string | null;
+  fromName?: string | null;
+  message?: string | null;
 }): Promise<void> {
+  const from = opts.fromName?.trim();
+  const note = opts.message?.trim();
+  const hello = opts.recipientName?.trim() ? `${escapeHtml(opts.recipientName.trim().split(" ")[0])}, ` : "";
+  const lead = from
+    ? `${hello}${escapeHtml(from)} has sent you a ${escapeHtml(opts.businessName)} gift card worth <strong>${escapeHtml(opts.amountLabel)}</strong>.`
+    : `You've been sent a ${escapeHtml(opts.businessName)} gift card worth <strong>${escapeHtml(opts.amountLabel)}</strong>.`;
   await send({
     to: opts.to,
     businessId: opts.businessId,
-    subject: `You've received a ${opts.businessName} gift card 🎁`,
+    subject: from ? `${from} sent you a ${opts.businessName} gift card 🎁` : `You've received a ${opts.businessName} gift card 🎁`,
     businessName: opts.businessName,
     brandColor: opts.brandColor,
     heading: "You've got a gift card 🎁",
     subheading: `${escapeHtml(opts.amountLabel)} to spend at ${escapeHtml(opts.businessName)}`,
     bodyHtml: `
-      <p style="margin:0 0 12px;color:${INK};font-size:14px;">You've been sent a ${escapeHtml(opts.businessName)} gift card worth <strong>${escapeHtml(opts.amountLabel)}</strong>. Use this code at checkout:</p>
+      <p style="margin:0 0 12px;color:${INK};font-size:14px;">${lead}</p>
+      ${note ? `<p style="margin:0 0 14px;padding:10px 14px;border-left:3px solid ${opts.brandColor || "#2f4536"};background:#f4f2ec;color:${INK};font-size:14px;font-style:italic;white-space:pre-line;">${escapeHtml(note)}</p>` : ""}
+      <p style="margin:0 0 12px;color:${INK};font-size:14px;">Use this code at checkout:</p>
       <div style="font-family:monospace;font-size:20px;font-weight:700;letter-spacing:2px;color:${INK};background:#f4f2ec;border:1px solid ${LINE};border-radius:8px;padding:12px 16px;text-align:center;margin:0 0 16px;">${escapeHtml(opts.code)}</div>
+      <p style="margin:0 0 16px;color:${SOFT};font-size:13px;">It comes off your order total. Anything left over stays on the card for next time.</p>
       <a href="${opts.storeUrl}" style="display:inline-block;background:${opts.brandColor || "#2f4536"};color:#f4f2ec;text-decoration:none;font-size:14px;font-weight:500;padding:10px 18px;border-radius:8px;">Order now</a>`,
   });
+}
+
+/** Receipt to the person who bought a gift card on the storefront. Carries the code too, in case the recipient's email goes astray. */
+export async function sendGiftCardReceipt(opts: {
+  to: string;
+  businessName: string;
+  businessId: string;
+  brandColor?: string;
+  code: string;
+  amountLabel: string;
+  recipientName: string;
+  recipientEmail: string;
+  storeUrl: string;
+}): Promise<void> {
+  await send({
+    to: opts.to,
+    businessId: opts.businessId,
+    subject: `Your ${opts.businessName} gift card for ${opts.recipientName}`,
+    businessName: opts.businessName,
+    brandColor: opts.brandColor,
+    heading: "Gift card sent",
+    subheading: `${escapeHtml(opts.amountLabel)} for ${escapeHtml(opts.recipientName)}`,
+    bodyHtml: `
+      <p style="margin:0 0 12px;color:${INK};font-size:14px;">Thank you. We charged your card <strong>${escapeHtml(opts.amountLabel)}</strong> and emailed the gift card to ${escapeHtml(opts.recipientName)} at ${escapeHtml(opts.recipientEmail)}.</p>
+      <p style="margin:0 0 12px;color:${INK};font-size:14px;">Here is the code as well, in case you'd like to hand it over yourself:</p>
+      <div style="font-family:monospace;font-size:20px;font-weight:700;letter-spacing:2px;color:${INK};background:#f4f2ec;border:1px solid ${LINE};border-radius:8px;padding:12px 16px;text-align:center;margin:0 0 16px;">${escapeHtml(opts.code)}</div>
+      <p style="margin:0 0 16px;color:${SOFT};font-size:13px;">It is used at checkout on ${escapeHtml(opts.businessName)}'s ordering page and comes off the order total. No tax was charged on the gift card itself.</p>
+      <a href="${opts.storeUrl}" style="display:inline-block;background:${opts.brandColor || "#2f4536"};color:#f4f2ec;text-decoration:none;font-size:14px;font-weight:500;padding:10px 18px;border-radius:8px;">Visit the store</a>`,
+  });
+}
+
+/** Tell the kitchen's owner(s) a gift card was bought on their storefront. */
+export async function sendOwnerGiftCardSold(opts: {
+  businessId: string;
+  code: string;
+  amountLabel: string;
+  purchaserName: string;
+  purchaserEmail: string;
+  recipientName: string;
+  recipientEmail: string;
+}): Promise<void> {
+  try {
+    const business = await db.business.findUnique({ where: { id: opts.businessId }, select: { name: true, brandColor: true, users: { where: { role: "owner" }, select: { email: true } } } });
+    const to = [...new Set((business?.users ?? []).map((u) => u.email).filter(Boolean))];
+    if (!business || to.length === 0) return;
+    await send({
+      to,
+      businessId: opts.businessId,
+      subject: `Gift card sold · ${opts.amountLabel} — ${business.name}`,
+      businessName: business.name,
+      brandColor: business.brandColor,
+      heading: `Gift card sold · ${escapeHtml(opts.amountLabel)}`,
+      subheading: `${escapeHtml(opts.purchaserName)} · ${escapeHtml(opts.purchaserEmail)}`,
+      bodyHtml: `
+        <p style="margin:0 0 12px;color:${INK};font-size:14px;">${escapeHtml(opts.purchaserName)} bought a ${escapeHtml(opts.amountLabel)} gift card on your storefront for ${escapeHtml(opts.recipientName)} (${escapeHtml(opts.recipientEmail)}). It is paid for, and the code ${escapeHtml(opts.code)} has been emailed to them.</p>
+        <p style="margin:0 0 12px;color:${INK};font-size:14px;">Nothing for you to do. The money is not a sale yet: it counts when the card is spent on an order.</p>
+        <a href="${APP_URL}/dashboard/marketing" style="display:inline-block;margin-top:8px;background:${business.brandColor || "#2f4536"};color:#f4f2ec;text-decoration:none;font-size:14px;font-weight:500;padding:10px 18px;border-radius:8px;">Open gift cards</a>`,
+    });
+  } catch (err) {
+    console.error("[email] owner gift card notice failed:", err);
+  }
 }
 
 /** Sent to a staff member when the owner adds them to the team. */

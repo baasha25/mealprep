@@ -9,6 +9,7 @@ import { isTierKey } from "@/lib/tiers";
 import { tierFromPriceId, type BillingStatus } from "@/lib/kitchen-billing";
 import { activateKitchenSubscription, setKitchenBillingStatus } from "@/lib/kitchen-billing-sync";
 import { accrueCommissionForInvoice } from "@/lib/partner-commission";
+import { fulfilGiftCardSession, applyGiftCardRefund } from "@/lib/gift-card-purchase";
 
 /** Find the kitchen whose SOFTWARE subscription this Stripe sub id belongs to. */
 async function kitchenForSub(stripeSubId: string | undefined) {
@@ -64,6 +65,11 @@ export async function POST(req: NextRequest) {
         }
         if (session.mode === "subscription") {
           await ensureSubscriptionFromCheckout(session);
+        }
+        // A gift card bought on a storefront: make the card even if the buyer
+        // closed the tab before the thank-you page (idempotent with that page).
+        if (session.metadata?.kind === "gift_card") {
+          await fulfilGiftCardSession(session);
         }
         break;
       }
@@ -222,6 +228,8 @@ export async function POST(req: NextRequest) {
         const charge = event.data.object as Stripe.Charge;
         const pi = typeof charge.payment_intent === "string" ? charge.payment_intent : charge.payment_intent?.id;
         if (pi) {
+          // A refunded gift card purchase comes off the card's balance.
+          if (await applyGiftCardRefund(pi, charge.amount_refunded ?? 0)) break;
           const payment = await db.payment.findFirst({ where: { stripePaymentIntentId: pi } });
           if (payment) {
             const fully = (charge.amount_refunded ?? 0) >= payment.amountCents;

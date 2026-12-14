@@ -318,6 +318,8 @@ model BusinessSettings {
   etransferEmail     String? // where customers send the e-transfer
   etransferNote      String? // optional line shown with it, e.g. "Auto-deposit is on, no password needed"
   etransferHoldHours Int     @default(48) // an unpaid e-transfer order cancels itself after this long
+  // Sell gift cards on the storefront (card payment only). Off until the kitchen turns it on.
+  giftCardsOnline    Boolean @default(false)
   // "This week's menu" email: sent to customers who haven't unsubscribed, once a
   // week on the chosen weekday (the daily notifications run).
   notifyNewMenu     Boolean @default(false)
@@ -1001,9 +1003,21 @@ model GiftCard {
   balanceCents   Int
   recipientEmail String?
   createdAt      DateTime @default(now())
+  // Bought online on the storefront (null on a card the kitchen issued by hand).
+  // The row is only created once Stripe confirms the payment, so a card that
+  // exists is always paid for; the session id makes that creation idempotent.
+  source                  String  @default("issued") // issued | purchased
+  recipientName           String?
+  purchaserName           String?
+  purchaserEmail          String?
+  message                 String?
+  stripeCheckoutSessionId String? @unique
+  stripePaymentIntentId   String?
+  refundedCents           Int     @default(0) // of the purchase, refunded to the buyer's card
 
   @@unique([businessId, code])
   @@index([businessId])
+  @@index([stripePaymentIntentId])
 }
 
 model Coupon {

@@ -1,7 +1,7 @@
 import { kitchenListed, NOINDEX } from "@/lib/storefront-visibility";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { UtensilsCrossed } from "lucide-react";
+import { UtensilsCrossed, Gift } from "lucide-react";
 import { toVertical, VERTICAL_META } from "@/lib/verticals";
 import { getKitchenCustomer } from "@/lib/customer-auth";
 import { weekStartFor, addWeeks, weekLabel, mealsForWeek, isCustomWeek } from "@/lib/menu-week";
@@ -11,6 +11,8 @@ import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { etransferOffer } from "@/lib/etransfer";
 import { kitchenCardBlocked } from "@/lib/card-payments";
+import { giftCardsPurchasable } from "@/lib/gift-cards";
+import { STRIPE_ENABLED } from "@/lib/stripe";
 import { getStorefrontBusiness, publicStoreUrls } from "@/lib/storefront";
 import { cldImage, cldSrcSet } from "@/lib/cloudinary";
 import { storeTitle, storeDescription, storeJsonLd, jsonLdScript, type SeoMeal } from "@/lib/seo";
@@ -288,6 +290,7 @@ export default async function StorePage({
     zones,
   };
 
+  const giftCardsOpen = giftCardsPurchasable({ enabled: s.giftCardsOnline, isDemo: business.isDemo, cardBlocked: kitchenCardBlocked(business), stripeEnabled: STRIPE_ENABLED });
   const cutoffISO = cutoffInstant?.toISOString() ?? null;
   const deliveryInstant = cutoffInstant
     ? nextDeliveryAfter(kitchenDayMap, cutoffInstant, tz)
@@ -338,6 +341,17 @@ export default async function StorePage({
               {cateringFirst
                 ? <span>Request a quote<span className="font-normal" style={{ opacity: 0.85 }}> · date, headcount, menu</span></span>
                 : <span>Feeding a group?<span className="font-normal" style={{ color: "var(--ink-soft)" }}> Catering &amp; large orders, quoted first</span></span>}
+              <span aria-hidden>→</span>
+            </Link>
+          )}
+          {giftCardsOpen && (
+            <Link
+              href={`/store/${slug}/gift-card`}
+              className={`inline-flex items-center gap-2.5 mt-4 pl-3.5 pr-4 py-2.5 rounded-xl border text-[14px] font-medium transition-colors hover:brightness-95${s.cateringEnabled ? " sm:ml-2.5" : ""}`}
+              style={{ borderColor: "color-mix(in srgb, var(--pine) 35%, transparent)", background: "color-mix(in srgb, var(--pine) 9%, var(--surface))", color: "var(--pine)" }}
+            >
+              <Gift size={16} />
+              <span>Gift cards<span className="font-normal" style={{ color: "var(--ink-soft)" }}> · emailed to them in minutes</span></span>
               <span aria-hidden>→</span>
             </Link>
           )}

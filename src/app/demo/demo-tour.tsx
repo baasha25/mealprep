@@ -64,7 +64,7 @@ const STEPS: Step[] = [
     points: [
       "Weekly or bi-weekly plans; the postal code sets the delivery day and fee",
       "Diet filters, calories, protein, photos and star reviews per meal",
-      "Catering requests, gift cards and coupons — all on the same page",
+      "Catering requests and coupons on the same page, and customers can buy a gift card for someone: it's emailed to them the moment it's paid",
       "A weekly schedule: which meals are on this week, with a note from the kitchen",
       "Different menu for each delivery day? Tag meals to a day and customers see a Sunday menu and a Wednesday menu",
       "Customers heart favourites, reorder last week in one tap, and add your store to their home screen",
@@ -210,9 +210,9 @@ const STEPS: Step[] = [
     kicker: "Grow sales",
     title: "Promotion & marketing, built in",
     blurb:
-      "Run coupons and gift cards customers redeem at checkout, and send email campaigns from ready-made templates for the week — or let PrepFlow write one in your voice. Abandoned-cart nudges, win-back and review requests run on their own.",
+      "Run coupons, and sell gift cards on your storefront that customers redeem at checkout. Send email campaigns from ready-made templates for the week — or let PrepFlow write one in your voice. Abandoned-cart nudges, win-back and review requests run on their own.",
     points: [
-      "Create coupons and gift cards",
+      "Create coupons; issue a gift card yourself or let customers buy one online, paid by card",
       "Campaign templates for the season, or \"write it for me\"",
       "Win-back, abandoned-checkout and review emails, automatic",
       "A weekly \"this week's menu is up\" email on the day you choose, with unsubscribe built in",

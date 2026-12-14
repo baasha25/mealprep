@@ -4,7 +4,10 @@ import { db } from "@/lib/db";
 import { Page, Head, Card, CardTitle } from "@/components/ui";
 import { formatCents } from "@/lib/money";
 import { CouponForm, GiftCardForm, CampaignForm } from "./forms";
-import { toggleCoupon, deleteCoupon } from "./actions";
+import { toggleCoupon, deleteCoupon, setGiftCardsOnline } from "./actions";
+import { kitchenCardBlocked } from "@/lib/card-payments";
+import { STRIPE_ENABLED } from "@/lib/stripe";
+import { giftCardsPurchasable, GIFT_MIN_CENTS, GIFT_MAX_CENTS } from "@/lib/gift-cards";
 import { topMealNames } from "@/lib/campaign-data";
 import { ANTHROPIC_ENABLED } from "@/lib/anthropic";
 import { publicStoreUrls } from "@/lib/storefront";
@@ -15,7 +18,7 @@ export default async function MarketingPage() {
   const [coupons, giftCards, settings, topMeals, urls] = await Promise.all([
     db.coupon.findMany({ where: { businessId: business.id }, orderBy: { code: "asc" } }),
     db.giftCard.findMany({ where: { businessId: business.id }, orderBy: { createdAt: "desc" } }),
-    db.businessSettings.findUnique({ where: { businessId: business.id }, select: { serviceArea: true, cutoff: true } }),
+    db.businessSettings.findUnique({ where: { businessId: business.id }, select: { serviceArea: true, cutoff: true, giftCardsOnline: true } }),
     topMealNames(business.id, 2),
     publicStoreUrls(business),
   ]);
@@ -25,13 +28,17 @@ export default async function MarketingPage() {
   const couponLabel = (c: (typeof coupons)[number]) =>
     c.type === "percent" ? `${c.value}% off` : `${formatCents(c.value)} off`;
   const giftOutstanding = giftCards.reduce((s, g) => s + g.balanceCents, 0);
+  // Selling online needs a way to take the card payment (the kitchen's own Stripe).
+  const giftOnline = settings?.giftCardsOnline ?? false;
+  const giftCanSell = giftCardsPurchasable({ enabled: true, isDemo: business.isDemo, cardBlocked: kitchenCardBlocked(business), stripeEnabled: STRIPE_ENABLED });
+  const giftPageUrl = `${urls.order}/gift-card`;
 
   return (
     <Page>
       <Head
         kicker="Marketing"
         title="Promotions"
-        sub="Coupons your customers redeem at checkout, and gift cards you issue."
+        sub="Coupons your customers redeem at checkout, and gift cards you issue or sell on your storefront."
       />
 
       <div className="grid lg:grid-cols-2 gap-4">
@@ -74,17 +81,47 @@ export default async function MarketingPage() {
         <Card>
           <CardTitle icon={<Gift size={15} />} title="Gift cards" note={`${formatCents(giftOutstanding)} outstanding`} />
           <div className="mb-4 pb-4" style={{ borderBottom: "1px solid var(--line)" }}>
+            <div className="flex items-start gap-3">
+              <div className="min-w-0">
+                <div className="text-[13px] font-medium" style={{ color: "var(--ink)" }}>Sell gift cards on your storefront</div>
+                <p className="text-[12px] mt-0.5" style={{ color: "var(--muted)" }}>
+                  {giftOnline && giftCanSell
+                    ? <>On. Customers buy one at <a href={giftPageUrl} target="_blank" rel="noreferrer" className="underline" style={{ color: "var(--pine)" }}>your gift card page</a>, {formatCents(GIFT_MIN_CENTS)} to {formatCents(GIFT_MAX_CENTS)}, paid by card. The code is emailed to the person it&apos;s for and you get a notice.</>
+                    : giftOnline
+                      ? "On, but hidden from customers until your Stripe account is connected (Settings → Payments), because gift cards are paid by card."
+                      : "Off. Customers pick an amount, pay by card, and the code is emailed to the person it's for. The money goes to your Stripe account like any order."}
+                </p>
+              </div>
+              <form action={setGiftCardsOnline} className="ml-auto shrink-0">
+                <input type="hidden" name="on" value={giftOnline ? "0" : "1"} />
+                <button type="submit" className="px-3 py-1.5 rounded-lg text-[12.5px] font-medium" style={giftOnline ? { background: "var(--surface)", border: "1px solid var(--line)", color: "var(--ink)" } : { background: "var(--pine)", color: "#f4f2ec" }}>
+                  {giftOnline ? "Turn off" : "Turn on"}
+                </button>
+              </form>
+            </div>
+          </div>
+          <div className="mb-4 pb-4" style={{ borderBottom: "1px solid var(--line)" }}>
+            <div className="text-[12px] font-medium mb-2" style={{ color: "var(--ink-soft)" }}>Issue one yourself</div>
             <GiftCardForm />
           </div>
           {giftCards.length === 0 ? (
-            <p className="text-[13px]" style={{ color: "var(--muted)" }}>No gift cards issued.</p>
+            <p className="text-[13px]" style={{ color: "var(--muted)" }}>No gift cards yet.</p>
           ) : (
             <div className="space-y-2">
               {giftCards.map((g) => (
                 <div key={g.id} className="flex items-center gap-3 px-3 py-2 rounded-lg" style={{ background: "var(--paper)", border: "1px solid var(--line)" }}>
-                  <span className="text-[13px] font-semibold font-mono" style={{ color: "var(--ink)" }}>{g.code}</span>
-                  {g.recipientEmail && <span className="text-[11.5px] truncate" style={{ color: "var(--muted)" }}>{g.recipientEmail}</span>}
-                  <div className="ml-auto text-right">
+                  <span className="text-[13px] font-semibold font-mono shrink-0" style={{ color: "var(--ink)" }}>{g.code}</span>
+                  <span className="min-w-0">
+                    {g.source === "purchased" ? (
+                      <>
+                        <span className="block text-[11.5px] truncate" style={{ color: "var(--ink-soft)" }}>Bought online by {g.purchaserName ?? "a customer"} for {g.recipientName ?? g.recipientEmail}</span>
+                        <span className="block text-[11px] truncate" style={{ color: "var(--muted)" }}>{g.recipientEmail}{g.refundedCents > 0 ? ` · ${formatCents(g.refundedCents)} refunded` : ""}</span>
+                      </>
+                    ) : (
+                      g.recipientEmail && <span className="block text-[11.5px] truncate" style={{ color: "var(--muted)" }}>{g.recipientEmail}</span>
+                    )}
+                  </span>
+                  <div className="ml-auto text-right shrink-0">
                     <div className="text-[13px] font-medium" style={{ color: "var(--ink)" }}>{formatCents(g.balanceCents)}</div>
                     <div className="text-[10.5px]" style={{ color: "var(--muted)" }}>of {formatCents(g.amountCents)}</div>
                   </div>

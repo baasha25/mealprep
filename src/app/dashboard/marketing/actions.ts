@@ -7,6 +7,7 @@ import { requireBusiness, requireOwner, assertWritable } from "@/lib/auth";
 import { dollarsToCents, formatCents } from "@/lib/money";
 import { appUrl } from "@/lib/app-url";
 import { sendCampaignEmail, sendGiftCard, unsubscribeUrlFor } from "@/lib/email";
+import { freeGiftCode } from "@/lib/gift-card-purchase";
 import {
   CLOUDINARY_ENABLED,
   cloudinaryPublicConfig,
@@ -250,18 +251,6 @@ const GiftCardInput = z.object({
   recipientEmail: z.union([z.string().trim().toLowerCase().email(), z.literal("")]).optional(),
 });
 
-// Ambiguity-free code alphabet (no 0/O/1/I).
-const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-function giftCode(seed: number): string {
-  let s = "";
-  let n = seed;
-  for (let i = 0; i < 6; i++) {
-    s += CODE_ALPHABET[n % CODE_ALPHABET.length];
-    n = Math.floor(n / CODE_ALPHABET.length) + (i + 1) * 7;
-  }
-  return `GIFT-${s}`;
-}
-
 export async function createGiftCard(_prev: FormState, formData: FormData): Promise<FormState> {
   const { business } = await requireBusiness();
   const parsed = GiftCardInput.safeParse({
@@ -273,14 +262,8 @@ export async function createGiftCard(_prev: FormState, formData: FormData): Prom
   }
   const amountCents = dollarsToCents(parsed.data.amount);
 
-  // Find a free code (seed varies by current card count; retry on collision).
-  const base = await db.giftCard.count({ where: { businessId: business.id } });
-  let code = giftCode(base + 1);
-  for (let attempt = 0; attempt < 6; attempt++) {
-    const clash = await db.giftCard.findFirst({ where: { businessId: business.id, code }, select: { id: true } });
-    if (!clash) break;
-    code = giftCode(base + 1 + attempt * 131 + code.length);
-  }
+  // Random, so a code cannot be worked out from how many cards a kitchen has issued.
+  const code = await freeGiftCode(business.id);
 
   await db.giftCard.create({
     data: {
@@ -308,4 +291,13 @@ export async function createGiftCard(_prev: FormState, formData: FormData): Prom
 
   revalidatePath("/dashboard/marketing");
   return { ok: true, message: `Gift card ${code} issued.` };
+}
+
+/** Marketing → Gift cards: sell (or stop selling) gift cards on the storefront. */
+export async function setGiftCardsOnline(formData: FormData): Promise<void> {
+  const { business } = await requireBusiness();
+  const on = formData.get("on") === "1";
+  await db.businessSettings.update({ where: { businessId: business.id }, data: { giftCardsOnline: on } });
+  revalidatePath("/dashboard/marketing");
+  if (business.slug) revalidatePath(`/store/${business.slug}`);
 }
