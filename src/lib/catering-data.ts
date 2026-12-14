@@ -95,7 +95,9 @@ export type RecordPaymentResult = { ok: true; orderId: string; settled: boolean;
 /**
  * Record money received on a catering order, from any source, and move the
  * order and request to the right state. `amountCents` null = whatever is
- * still outstanding. Idempotent on a Stripe payment intent id.
+ * still outstanding. Idempotent on a Stripe payment intent id, including when
+ * two callers (the thank-you page and Stripe's webhook) arrive together: the
+ * second one returns `amountCents: 0` and records nothing.
  */
 export async function recordCateringPayment(
   requestId: string,
@@ -104,33 +106,41 @@ export async function recordCateringPayment(
 ): Promise<RecordPaymentResult> {
   const made = await ensureOrderForRequest(requestId, businessId);
   if (!made) return { ok: false, message: "Add at least one line to the quote first." };
-  const order = await db.order.findFirst({ where: { id: made.orderId, businessId }, select: { id: true, status: true, totalCents: true, payments: { select: { amountCents: true, status: true, refundedAmountCents: true, stripePaymentIntentId: true } } } });
-  if (!order) return { ok: false, message: "Order not found." };
-  if (input.stripePaymentIntentId && order.payments.some((p) => p.stripePaymentIntentId === input.stripePaymentIntentId)) {
-    const paid = paidCents(order.payments);
-    return { ok: true, orderId: order.id, settled: outstandingCents(order.totalCents, paid) === 0, amountCents: 0 };
-  }
-  const already = paidCents(order.payments);
-  const owed = outstandingCents(order.totalCents, already);
-  const amount = Math.max(0, Math.min(owed, input.amountCents ?? owed));
-  if (amount <= 0 && owed > 0) return { ok: false, message: "Enter an amount." };
+  return db.$transaction(
+    async (tx): Promise<RecordPaymentResult> => {
+      // Take the order's row lock before reading what has been paid. A second
+      // caller waits here until the first commits, then sees its Payment row;
+      // without this both would read "nothing paid yet" and count the money twice.
+      const locked = await tx.order.updateMany({ where: { id: made.orderId, businessId }, data: { updatedAt: new Date() } });
+      if (locked.count !== 1) return { ok: false, message: "Order not found." };
+      const order = await tx.order.findFirst({ where: { id: made.orderId, businessId }, select: { id: true, status: true, totalCents: true, payments: { select: { amountCents: true, status: true, refundedAmountCents: true, stripePaymentIntentId: true } } } });
+      if (!order) return { ok: false, message: "Order not found." };
+      if (input.stripePaymentIntentId && order.payments.some((p) => p.stripePaymentIntentId === input.stripePaymentIntentId)) {
+        const paid = paidCents(order.payments);
+        return { ok: true, orderId: order.id, settled: outstandingCents(order.totalCents, paid) === 0, amountCents: 0 };
+      }
+      const already = paidCents(order.payments);
+      const owed = outstandingCents(order.totalCents, already);
+      const amount = Math.max(0, Math.min(owed, input.amountCents ?? owed));
+      if (amount <= 0 && owed > 0) return { ok: false, message: "Enter an amount." };
 
-  const settled = outstandingCents(order.totalCents, already + amount) === 0;
-  const now = new Date();
-  const r = await db.cateringRequest.findFirst({ where: { id: requestId }, select: { depositPaidAt: true, status: true } });
-  await db.$transaction([
-    ...(amount > 0
-      ? [db.payment.create({ data: { orderId: order.id, amountCents: amount, status: "succeeded", stripePaymentIntentId: input.stripePaymentIntentId ?? null, stripeChargeId: input.stripeChargeId ?? null } })]
-      : []),
-    db.order.update({ where: { id: order.id }, data: { status: settled ? "paid" : "confirmed", ...(input.stripePaymentIntentId ? { stripePaymentIntentId: input.stripePaymentIntentId } : {}) } }),
-    db.cateringRequest.update({
-      where: { id: requestId },
-      data: settled
-        ? { status: "paid", paidAt: now, balancePaidAt: r?.depositPaidAt ? now : null, depositPaidAt: r?.depositPaidAt ?? now }
-        : { status: "deposit_paid", depositPaidAt: r?.depositPaidAt ?? now },
-    }),
-  ]);
-  return { ok: true, orderId: order.id, settled, amountCents: amount };
+      const settled = outstandingCents(order.totalCents, already + amount) === 0;
+      const now = new Date();
+      const r = await tx.cateringRequest.findFirst({ where: { id: requestId, businessId }, select: { depositPaidAt: true, status: true } });
+      if (amount > 0) {
+        await tx.payment.create({ data: { orderId: order.id, amountCents: amount, status: "succeeded", stripePaymentIntentId: input.stripePaymentIntentId ?? null, stripeChargeId: input.stripeChargeId ?? null } });
+      }
+      await tx.order.update({ where: { id: order.id }, data: { status: settled ? "paid" : "confirmed", ...(input.stripePaymentIntentId ? { stripePaymentIntentId: input.stripePaymentIntentId } : {}) } });
+      await tx.cateringRequest.update({
+        where: { id: requestId },
+        data: settled
+          ? { status: "paid", paidAt: now, balancePaidAt: r?.depositPaidAt ? now : null, depositPaidAt: r?.depositPaidAt ?? now }
+          : { status: "deposit_paid", depositPaidAt: r?.depositPaidAt ?? now },
+      });
+      return { ok: true, orderId: order.id, settled, amountCents: amount };
+    },
+    { maxWait: 5_000, timeout: 15_000 },
+  );
 }
 
 /** Mark a catering order paid outside Stripe (e-transfer, cash) — owner action. */

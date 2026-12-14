@@ -10,6 +10,7 @@ import { tierFromPriceId, type BillingStatus } from "@/lib/kitchen-billing";
 import { activateKitchenSubscription, setKitchenBillingStatus } from "@/lib/kitchen-billing-sync";
 import { accrueCommissionForInvoice } from "@/lib/partner-commission";
 import { fulfilGiftCardSession, applyGiftCardRefund } from "@/lib/gift-card-purchase";
+import { confirmOrderPaymentSession } from "@/lib/order-payment-data";
 
 /** Find the kitchen whose SOFTWARE subscription this Stripe sub id belongs to. */
 async function kitchenForSub(stripeSubId: string | undefined) {
@@ -70,6 +71,20 @@ export async function POST(req: NextRequest) {
         // closed the tab before the thank-you page (idempotent with that page).
         if (session.metadata?.kind === "gift_card") {
           await fulfilGiftCardSession(session);
+        }
+        // A storefront order (or a catering deposit / balance) paid by card:
+        // mark it paid and send the confirmation here too, so a customer who
+        // closes the tab or loses their connection before the thank-you page
+        // loads still gets their order. Idempotent with that page.
+        if (session.mode === "payment" && session.metadata?.orderId) {
+          try {
+            await confirmOrderPaymentSession(session);
+          } catch (err) {
+            // Unlike the other branches, a retry does fix this one (a database
+            // blip) and it is safe to run again, so ask Stripe to send it again.
+            console.error(`[webhook] could not confirm order payment for session ${session.id}:`, err);
+            return NextResponse.json({ error: "order payment not confirmed" }, { status: 500 });
+          }
         }
         break;
       }

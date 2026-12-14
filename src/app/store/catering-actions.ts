@@ -154,7 +154,7 @@ async function requestOrigin(): Promise<string> {
   return h.get("origin") ?? process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
 }
 
-/** One Stripe Checkout for part (or all) of a catering order; the success page records it. */
+/** One Stripe Checkout for part (or all) of a catering order; the thank-you page or Stripe's webhook records it (confirmOrderPaymentSession). */
 async function cateringCheckout(input: {
   business: NonNullable<Awaited<ReturnType<typeof getStorefrontBusiness>>>;
   slug: string;
