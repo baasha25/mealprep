@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { dueDeliveryDates, autoPickItems, subscriptionOrderTotals, subscriptionWeeklyCharge, parseNoPick, extrasForDelivery, capItems, beyondPlanCents } from "./subscription-orders";
+import { dueDeliveryDates, autoPickItems, subscriptionOrderTotals, subscriptionCharge, planMonthlyCents, parseNoPick, extrasForDelivery, capItems, beyondPlanCents } from "./subscription-orders";
 
 const TZ = "America/Vancouver";
 // Local noon in Vancouver after DST ends (PST, UTC-8) = 20:00 UTC.
@@ -74,9 +74,30 @@ describe("money", () => {
     expect(subscriptionOrderTotals({ itemCount: 10, perMealPriceCents: 1250, deliveryFeeCents: 700 })).toEqual({ subtotalCents: 12500, taxCents: 0, feesCents: 700, totalCents: 13200 });
     expect(subscriptionOrderTotals({ itemCount: 0, perMealPriceCents: 1250, deliveryFeeCents: 700 }).totalCents).toBe(0);
   });
-  it("charges plan × weeks plus fee × weeks per cycle", () => {
-    expect(subscriptionWeeklyCharge({ mealsPerWeek: 10, perMealPriceCents: 1250, deliveryFeeCents: 700, intervalCount: 1 })).toEqual({ weeklyPlanCents: 12500, planCents: 12500, feeCents: 700, totalCents: 13200 });
-    expect(subscriptionWeeklyCharge({ mealsPerWeek: 10, perMealPriceCents: 1250, deliveryFeeCents: 2000, intervalCount: 2 }).totalCents).toBe(29000);
+  it("charges one box of the plan's meals plus one delivery fee per payment", () => {
+    expect(subscriptionCharge({ mealsPerWeek: 10, perMealPriceCents: 1250, deliveryFeeCents: 700 })).toEqual({ planCents: 12500, feeCents: 700, totalCents: 13200 });
+    expect(subscriptionCharge({ mealsPerWeek: 6, perMealPriceCents: 910, deliveryFeeCents: 500 }).totalCents).toBe(5960);
+    expect(subscriptionCharge({ mealsPerWeek: 6, perMealPriceCents: 910, deliveryFeeCents: -5 }).feeCents).toBe(0);
+  });
+  // The rule that was broken until 2026-12-29: every-2-weeks subscribers were
+  // charged two weeks of meals and two delivery fees for the one box they get.
+  it("a payment is exactly the price of the full box it pays for, whatever the frequency", () => {
+    for (const plan of [
+      { mealsPerWeek: 6, perMealPriceCents: 910, deliveryFeeCents: 500 },
+      { mealsPerWeek: 10, perMealPriceCents: 1250, deliveryFeeCents: 0 },
+      { mealsPerWeek: 14, perMealPriceCents: 990, deliveryFeeCents: 2000 },
+    ]) {
+      const charge = subscriptionCharge(plan);
+      const box = subscriptionOrderTotals({ itemCount: plan.mealsPerWeek, perMealPriceCents: plan.perMealPriceCents, deliveryFeeCents: plan.deliveryFeeCents });
+      expect(charge.planCents).toBe(box.subtotalCents);
+      expect(charge.feeCents).toBe(box.feesCents);
+      expect(charge.totalCents).toBe(box.totalCents);
+    }
+  });
+  it("counts an every-2-weeks plan as half the monthly revenue of a weekly one", () => {
+    const plan = { mealsPerWeek: 6, perMealPriceCents: 910 };
+    expect(planMonthlyCents({ ...plan, frequency: "weekly" })).toBe(23660); // $54.60 × 52 / 12
+    expect(planMonthlyCents({ ...plan, frequency: "biweekly" })).toBe(11830); // $54.60 × 26 / 12
   });
   it("reads the no-pick setting defensively", () => {
     expect(parseNoPick("chef_choice")).toBe("chef_choice");

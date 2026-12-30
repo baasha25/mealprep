@@ -9,7 +9,7 @@
 // lazy page-load trigger can both run as often as they like.
 //
 // This file holds the pure decisions (which dates are due, chef's choice,
-// order totals, the weekly charge) — unit-tested and safe to import from client
+// order totals, the recurring charge) — unit-tested and safe to import from client
 // components. The DB runner lives in subscription-orders-run.ts (server only).
 
 import { currentCycleDeliveries } from "@/lib/cutoff";
@@ -138,10 +138,28 @@ export function subscriptionOrderTotals(opts: { itemCount: number; perMealPriceC
   return { subtotalCents, taxCents: 0, feesCents, totalCents: subtotalCents + feesCents };
 }
 
-/** The recurring charge: plan × weeks per charge, plus the zone fee per week. */
-export function subscriptionWeeklyCharge(opts: { mealsPerWeek: number; perMealPriceCents: number; deliveryFeeCents: number; intervalCount: 1 | 2 }) {
-  const weeklyPlanCents = opts.mealsPerWeek * opts.perMealPriceCents;
-  const planCents = weeklyPlanCents * opts.intervalCount;
-  const feeCents = Math.max(0, opts.deliveryFeeCents) * opts.intervalCount;
-  return { weeklyPlanCents, planCents, feeCents, totalCents: planCents + feeCents };
+/**
+ * The recurring charge: one delivery cycle, which is one box of the plan's
+ * meals plus the zone's delivery fee, once. The frequency plays no part in the
+ * amount. It only sets how often Stripe charges and the kitchen delivers: an
+ * every-2-weeks subscriber gets one box every two weeks and pays for one box
+ * each time, the same as a weekly subscriber pays each week.
+ *
+ * (Until 2026-12-29 this multiplied the plan and the fee by the weeks between
+ * charges, so an every-2-weeks subscriber paid for two weeks of meals and two
+ * delivery fees and received one box.)
+ */
+export function subscriptionCharge(opts: { mealsPerWeek: number; perMealPriceCents: number; deliveryFeeCents: number }) {
+  const planCents = Math.max(0, opts.mealsPerWeek) * Math.max(0, opts.perMealPriceCents);
+  const feeCents = Math.max(0, opts.deliveryFeeCents);
+  return { planCents, feeCents, totalCents: planCents + feeCents };
+}
+
+/**
+ * What a subscriber's plan brings in over an average month (plan only, no
+ * delivery fee): 52 charges a year for a weekly plan, 26 for every 2 weeks.
+ */
+export function planMonthlyCents(o: { mealsPerWeek: number; perMealPriceCents: number; frequency: string }): number {
+  const chargesAYear = o.frequency === "biweekly" ? 26 : 52;
+  return Math.round((subscriptionCharge({ mealsPerWeek: o.mealsPerWeek, perMealPriceCents: o.perMealPriceCents, deliveryFeeCents: 0 }).planCents * chargesAYear) / 12);
 }

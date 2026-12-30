@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { Layers, Check } from "lucide-react";
 import { formatCents } from "@/lib/money";
+import { mealsCadence } from "@/lib/plan-change";
 import type { Nouns } from "@/lib/nouns";
 import { previewPlanChange, changePlan } from "./actions";
 
@@ -24,7 +25,7 @@ export function PlanChanger({
 }: {
   subscriptionId: string;
   currentPlanId: string;
-  /** The kitchen's active plans, priced for this subscriber's billing frequency. */
+  /** The kitchen's active plans and what each costs per payment. */
   plans: PlanChoice[];
   everyLabel: string; // "week" | "2 weeks"
   paused: boolean;
@@ -41,7 +42,7 @@ export function PlanChanger({
   const others = plans.filter((p) => p.id !== currentPlanId);
   if (others.length === 0) return null;
 
-  const describe = (p: PlanChoice) => `${p.mealsPerWeek} ${p.mealsPerWeek === 1 ? nouns.one : nouns.many} a week · ${formatCents(p.chargeCents)} every ${everyLabel}`;
+  const describe = (p: PlanChoice) => `${p.mealsPerWeek} ${p.mealsPerWeek === 1 ? nouns.one : nouns.many} ${mealsCadence(everyLabel)} · ${formatCents(p.chargeCents)} every ${everyLabel}`;
 
   const close = () => {
     setOpen(false);

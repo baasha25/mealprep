@@ -286,7 +286,7 @@ export const GUIDE: GuideArea[] = [
         does: "The live list of everyone currently subscribed — their plan, how often they get meals, their next delivery date, and their status. Manage pauses, skips, and cancellations here.",
         numbers: [
           ["Plan", "Which meal plan the customer is on."],
-          ["Frequency", "Weekly or bi-weekly."],
+          ["Frequency", "Weekly or every 2 weeks. An every-2-weeks subscriber gets one box every two weeks and pays for one box each time: the same amount a weekly subscriber pays each week, half as often."],
           ["Next delivery", "The date their next box goes out — now aligned to a real delivery day the customer chose (see Delivery days below), not a generic +5 days."],
           ["Status", "Active, paused, or canceled. Paused/canceled subscriptions don't generate orders."],
           ["Zone", "The subscriber's delivery zone and weekly delivery fee (zone kitchens). Set from the postal code they typed when they subscribed; it moves with them if they save an address in another zone."],

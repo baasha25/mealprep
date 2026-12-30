@@ -14,7 +14,7 @@ import { currentCycleDeliveries, DEFAULT_TIMEZONE } from "@/lib/cutoff";
 import { enabledDeliveryDays, sanitizePreferredDays } from "@/lib/delivery-days";
 import { kitchenDaysWithZones, type ZoneLike } from "@/lib/zones";
 import { deliveryLockAt, scheduleIsStale } from "@/lib/subscriptions";
-import { subscriptionWeeklyCharge } from "@/lib/subscription-orders";
+import { subscriptionCharge } from "@/lib/subscription-orders";
 import { planChange, planChangeSummary } from "@/lib/plan-change";
 import { stripePlanLine, applyStripePlanChange, balanceIsOnlyPlanChanges, type StripePlanLine } from "@/lib/plan-change-run";
 import { nounsFor } from "@/lib/nouns";
@@ -66,7 +66,7 @@ export async function planChangeContextFor(sub: SubLike, planId: string, by: Pla
   if (!oldPlan || !newPlan || !business) return { ok: false as const, message: "That plan isn't available." };
 
   const intervalCount: 1 | 2 = sub.frequency === "biweekly" ? 2 : 1;
-  const charge = (p: { mealsPerWeek: number; perMealPriceCents: number }) => subscriptionWeeklyCharge({ mealsPerWeek: p.mealsPerWeek, perMealPriceCents: p.perMealPriceCents, deliveryFeeCents: 0, intervalCount }).planCents;
+  const charge = (p: { mealsPerWeek: number; perMealPriceCents: number }) => subscriptionCharge({ mealsPerWeek: p.mealsPerWeek, perMealPriceCents: p.perMealPriceCents, deliveryFeeCents: 0 }).planCents;
 
   // What the customer pays today comes from Stripe (the source of truth for a
   // plan whose price was changed after they joined); our own table otherwise.

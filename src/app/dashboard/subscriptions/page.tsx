@@ -7,11 +7,10 @@ import { Page, Head, Kpi, Card, CardTitle } from "@/components/ui";
 import { Hint } from "@/components/ui";
 import { SubActions } from "./sub-actions";
 import { formatCents } from "@/lib/money";
+import { planMonthlyCents } from "@/lib/subscription-orders";
 
 export const dynamic = "force-dynamic";
 
-const monthly = (p: { mealsPerWeek: number; perMealPriceCents: number }) =>
-  Math.round((p.mealsPerWeek * p.perMealPriceCents * 52) / 12);
 
 function statusBadge(status: string) {
   const map: Record<string, { bg: string; fg: string; label: string }> = {
@@ -47,7 +46,7 @@ export default async function SubscriptionsPage() {
 
   const now = nowDate.getTime();
   const active = subs.filter((s) => s.status === "active");
-  const mrrCents = active.reduce((sum, s) => sum + monthly(s.plan), 0);
+  const mrrCents = active.reduce((sum, s) => sum + planMonthlyCents({ ...s.plan, frequency: s.frequency }), 0);
   const upcoming7 = active.filter(
     (s) =>
       s.nextDeliveryDate &&
@@ -154,7 +153,7 @@ export default async function SubscriptionsPage() {
                       )}
                     </td>
                     <td className="py-2.5 text-right" style={{ color: "var(--ink)" }}>
-                      {s.status === "active" ? formatCents(monthly(s.plan)) : "—"}
+                      {s.status === "active" ? formatCents(planMonthlyCents({ ...s.plan, frequency: s.frequency })) : "—"}
                     </td>
                     <td className="py-2.5 text-right">
                       <SubActions subscriptionId={s.id} customerName={s.customer?.name ?? "this customer"} status={s.status} planId={s.planId} plans={planOptions} />

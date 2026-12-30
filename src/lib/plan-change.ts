@@ -30,11 +30,20 @@ export function planChange(o: { oldChargeCents: number; newChargeCents: number; 
 
 const money = (cents: number) => `$${(Math.abs(cents) / 100).toFixed(2)}`;
 
+/**
+ * How often a plan's meals come, from its payment label ("week" | "2 weeks"):
+ * "a week" / "every 2 weeks". A plan's meal count is per delivery cycle, so an
+ * every-2-weeks subscriber gets that many every two weeks, not every week.
+ */
+export function mealsCadence(everyLabel: string): string {
+  return everyLabel === "week" ? "a week" : `every ${everyLabel}`;
+}
+
 /** The short explanation shown before the customer confirms, one sentence per line. */
 export function planChangeSummary(o: {
   change: PlanChange;
   newPlanName: string;
-  /** Meals a week the new plan covers. */
+  /** Meals the new plan covers each delivery cycle. */
   newMeals: number;
   everyLabel: string; // "week" | "2 weeks"
   nextDeliveryLabel: string | null; // "Wed, Dec 23"
@@ -47,7 +56,7 @@ export function planChangeSummary(o: {
 }): string[] {
   const n = o.noun ?? { one: "meal", many: "meals" };
   const was = o.done ? "old" : "current";
-  const lines = [`${o.newPlanName}: ${o.newMeals} ${o.newMeals === 1 ? n.one : n.many} a week, ${money(o.change.newChargeCents)} every ${o.everyLabel}, starting with your next payment.`];
+  const lines = [`${o.newPlanName}: ${o.newMeals} ${o.newMeals === 1 ? n.one : n.many} ${mealsCadence(o.everyLabel)}, ${money(o.change.newChargeCents)} every ${o.everyLabel}, starting with your next payment.`];
   if (o.nextDeliveryOpen && o.nextDeliveryLabel) {
     if (o.change.adjustCents > 0) {
       lines.push(`Your ${o.nextDeliveryLabel} delivery is already paid at your ${was} plan's price, so ${money(o.change.adjustCents)} for the bigger box is added to your next payment.`);

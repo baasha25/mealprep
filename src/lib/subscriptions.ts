@@ -21,6 +21,11 @@ export function deliveryLockAt(deliveryDate: Date, rule?: CutoffRule | null): Da
   return lockAtFor(deliveryDate, rule.cutoff, rule.timezone || "America/Toronto", CUTOFF_LEAD_HOURS);
 }
 
+/** How often a plan delivers and is paid, in words: "each week" / "every 2 weeks". */
+export function cadenceLabel(frequency: string | null | undefined): "each week" | "every 2 weeks" {
+  return frequency === "biweekly" ? "every 2 weeks" : "each week";
+}
+
 export function cycleDays(freq: Frequency): number {
   return freq === "weekly" ? 7 : 14;
 }

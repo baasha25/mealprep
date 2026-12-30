@@ -8,6 +8,7 @@ import { enabledDeliveryDays, sanitizePreferredDays } from "@/lib/delivery-days"
 import { kitchenDaysWithZones, zoneForPostal, zoneDays, type ZoneLike } from "@/lib/zones";
 import { stripe, STRIPE_ENABLED } from "@/lib/stripe";
 import { describeDeliveryDays } from "@/lib/delivery-days";
+import { cadenceLabel } from "@/lib/subscriptions";
 
 /**
  * Create our Subscription row from a completed subscription-mode Checkout
@@ -133,7 +134,7 @@ export async function ensureSubscriptionFromCheckout(
       }),
       accountUrl: `${base}/store/${business.slug}/account`,
       deliveryLine: zone
-        ? `${zone.name} · ${describeDeliveryDays(effectiveDays)}${deliveryFeeCents > 0 ? ` · ${(deliveryFeeCents / 100).toLocaleString("en-CA", { style: "currency", currency: "CAD" })} delivery each week` : " · free delivery"}`
+        ? `${zone.name} · ${describeDeliveryDays(effectiveDays)}${deliveryFeeCents > 0 ? ` · ${(deliveryFeeCents / 100).toLocaleString("en-CA", { style: "currency", currency: "CAD" })} delivery ${cadenceLabel(frequency)}` : " · free delivery"}`
         : null,
     });
   }

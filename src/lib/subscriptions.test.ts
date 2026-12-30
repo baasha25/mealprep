@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  cadenceLabel,
   cycleDays,
   advanceDeliveryDate,
   cutoffAt,
@@ -14,6 +15,12 @@ describe("cycle math", () => {
   it("weekly is 7 days, biweekly is 14", () => {
     expect(cycleDays("weekly")).toBe(7);
     expect(cycleDays("biweekly")).toBe(14);
+  });
+
+  it("words the cadence for customers", () => {
+    expect(cadenceLabel("weekly")).toBe("each week");
+    expect(cadenceLabel("biweekly")).toBe("every 2 weeks");
+    expect(cadenceLabel(null)).toBe("each week");
   });
 
   it("advances the delivery date by one cycle without mutating input", () => {

@@ -470,7 +470,7 @@ export async function saveDeliveryAddress(input: {
   let note = "";
   if (zone) {
     const moved = (await rezoneCustomerSubscriptions(ctx.customer.id, parsed.data.postalCode)).find((r) => r.changed);
-    if (moved) note = ` Your plan now delivers in ${moved.zone}${moved.feeCents > 0 ? ` (${(moved.feeCents / 100).toLocaleString("en-CA", { style: "currency", currency: "CAD" })} delivery each week)` : " (free delivery)"}.`;
+    if (moved) note = ` Your plan now delivers in ${moved.zone}${moved.feeCents > 0 ? ` (${(moved.feeCents / 100).toLocaleString("en-CA", { style: "currency", currency: "CAD" })} delivery fee)` : " (free delivery)"}.`;
   }
   revalidatePath("/store/[slug]/account", "page");
   return { ok: true, message: `Delivery address saved.${note}` };
@@ -525,7 +525,7 @@ export async function changePlan(input: { subscriptionId: string; planId: string
       businessId: sub.businessId,
       customerName: who.name,
       customerEmail: who.email,
-      ...planChangedNotice({ customerName: who.name, oldPlan, newPlan, adjustCents: change.adjustCents, nextDeliveryLabel: ctx.nextDeliveryOpen ? nextDeliveryLabel : null, noun: ctx.noun }),
+      ...planChangedNotice({ customerName: who.name, oldPlan, newPlan, adjustCents: change.adjustCents, nextDeliveryLabel: ctx.nextDeliveryOpen ? nextDeliveryLabel : null, noun: ctx.noun, everyLabel: ctx.everyLabel }),
     });
   }
   const tail = change.adjustCents > 0 ? ` ${formatCents(change.adjustCents)} is added to your next payment.` : change.adjustCents < 0 ? ` ${formatCents(-change.adjustCents)} comes off your next payment.` : "";

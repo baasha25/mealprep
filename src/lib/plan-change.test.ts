@@ -19,8 +19,8 @@ describe("changing plan size", () => {
     expect(planChange({ oldChargeCents: -5, newChargeCents: 5750.4, nextDeliveryOpen: true })).toEqual({ direction: "bigger", adjustCents: 5750, newChargeCents: 5750 });
   });
 
-  it("an every-two-weeks plan settles two weeks' difference (the charge is already for two weeks)", () => {
-    expect(planChange({ oldChargeCents: 21000, newChargeCents: 27720, nextDeliveryOpen: true }).adjustCents).toBe(6720);
+  it("an every-two-weeks plan settles one box's difference, the same as a weekly one (a payment is one box)", () => {
+    expect(planChange({ oldChargeCents: 10500, newChargeCents: 13860, nextDeliveryOpen: true }).adjustCents).toBe(3360);
   });
 
   it("explains a bigger plan in plain words", () => {
@@ -41,7 +41,8 @@ describe("changing plan size", () => {
   it("says when the next delivery is already locked", () => {
     const change = planChange({ oldChargeCents: 10500, newChargeCents: 13860, nextDeliveryOpen: false });
     const lines = planChangeSummary({ change, newPlanName: "Athlete", newMeals: 14, everyLabel: "2 weeks", nextDeliveryLabel: "Wed, Dec 16", nextDeliveryOpen: false });
-    expect(lines[0]).toContain("every 2 weeks");
+    // Every 2 weeks: the meals come every two weeks too, never "a week".
+    expect(lines[0]).toBe("Athlete: 14 meals every 2 weeks, $138.60 every 2 weeks, starting with your next payment.");
     expect(lines[1]).toBe("Your Wed, Dec 16 delivery is already locked on your current plan. The new plan starts with the delivery after it.");
   });
   it("an email sent after the change says 'old plan', not 'current plan'", () => {

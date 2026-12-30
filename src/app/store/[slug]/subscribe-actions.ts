@@ -8,7 +8,7 @@ import { stripe, STRIPE_ENABLED, PLATFORM_CURRENCY } from "@/lib/stripe";
 import { getStorefrontBusiness } from "@/lib/storefront";
 import { enabledDeliveryDays, sanitizePreferredDays } from "@/lib/delivery-days";
 import { kitchenDaysWithZones, zoneForPostal, zoneDays, zoneFeeCents, normalizePostal, type ZoneLike } from "@/lib/zones";
-import { subscriptionWeeklyCharge } from "@/lib/subscription-orders";
+import { subscriptionCharge } from "@/lib/subscription-orders";
 import { createDemoSubscription } from "@/lib/billing";
 import { planFirstOrderDiscountCents } from "@/lib/discounts";
 import { firstOrderBpsFor } from "@/lib/first-order";
@@ -32,7 +32,7 @@ export type SubscribeResult =
 
 /**
  * Start a recurring subscription to a plan via Stripe Checkout (subscription
- * mode). The plan's weekly total is charged every 1 or 2 weeks. The subscription
+ * mode). One box of the plan's meals is charged every 1 or 2 weeks. The subscription
  * row is created on the success redirect (see /store/[slug]/subscribed).
  */
 export async function startPlanSubscription(input: unknown): Promise<SubscribeResult> {
@@ -73,9 +73,10 @@ export async function startPlanSubscription(input: unknown): Promise<SubscribeRe
   if (!plan) return { ok: false, message: "That plan isn't available." };
 
   const intervalCount: 1 | 2 = frequency === "biweekly" ? 2 : 1;
-  // Charge N weeks of meals every N weeks (same effective weekly rate), plus the
-  // zone's delivery fee for each of those weeks as its own line.
-  const charge = subscriptionWeeklyCharge({ mealsPerWeek: plan.mealsPerWeek, perMealPriceCents: plan.perMealPriceCents, deliveryFeeCents, intervalCount });
+  // Each charge pays for one delivery cycle: one box of the plan's meals, plus
+  // the zone's delivery fee as its own line. Every 2 weeks means one box every
+  // two weeks, so the amount is the same as weekly; only the interval differs.
+  const charge = subscriptionCharge({ mealsPerWeek: plan.mealsPerWeek, perMealPriceCents: plan.perMealPriceCents, deliveryFeeCents });
   const chargeCents = charge.planCents;
 
   // Sales sandbox: no Stripe. The plan starts immediately for a demo customer so

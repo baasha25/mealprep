@@ -42,7 +42,9 @@ describe("what the kitchen sees before it changes a subscriber's plan", () => {
   });
   it("next delivery locked: starts after it", () => {
     const l = ownerPlanChangePreview({ newPlan: athlete, newChargeCents: 13860, everyLabel: "2 weeks", adjustCents: 0, nextDeliveryLabel: "Wed, Dec 23", nextDeliveryOpen: false });
-    expect(l[0]).toContain("every 2 weeks");
+    expect(l[0]).toBe("Athlete: 14 meals every 2 weeks, $138.60 every 2 weeks, starting with their next payment.");
+    const n = planChangedNotice({ customerName: "Maria Blanc", oldPlan: pro, newPlan: athlete, adjustCents: 0, nextDeliveryLabel: null, everyLabel: "2 weeks" });
+    expect(n.lines[0]).toBe("Maria Blanc moved from Pro (10 meals every 2 weeks) to Athlete (14 meals every 2 weeks).");
     expect(l[1]).toBe("Their Wed, Dec 23 delivery is already locked at the old size. The new plan starts with the delivery after it.");
   });
 });

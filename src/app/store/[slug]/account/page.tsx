@@ -7,7 +7,7 @@ import { SignOutButton } from "@/components/sign-out-button";
 import { db } from "@/lib/db";
 import { getStorefrontBusiness } from "@/lib/storefront";
 import { getKitchenCustomer } from "@/lib/customer-auth";
-import { canModifyNextDelivery, deliveryLockAt } from "@/lib/subscriptions";
+import { canModifyNextDelivery, deliveryLockAt, cadenceLabel } from "@/lib/subscriptions";
 import {
   currentCycleDeliveries,
   upcomingDeliveries,
@@ -19,7 +19,7 @@ import { zoneForPostal, zoneDays, kitchenDaysWithZones, type ZoneLike } from "@/
 import { formatCents } from "@/lib/money";
 import { picksFromSnapshot } from "@/lib/meal-options";
 import { nounsFor } from "@/lib/nouns";
-import { subscriptionWeeklyCharge } from "@/lib/subscription-orders";
+import { subscriptionCharge } from "@/lib/subscription-orders";
 import { SubscriptionManager, type ManagerMeal, type DeliverySlot } from "@/app/account/subscription-manager";
 import { RateMeals, type ReviewableMeal } from "@/app/account/rate-meals";
 import { DeliveryAddress } from "@/app/account/delivery-address";
@@ -119,14 +119,14 @@ export default async function KitchenAccountPage({
     },
   });
 
-  // "Change plan": the kitchen's active plans, priced for this subscriber's billing frequency.
+  // "Change plan": the kitchen's active plans and what each costs per payment.
   const planInterval: 1 | 2 = subscription?.frequency === "biweekly" ? 2 : 1;
   const planChoices = subscription
     ? (await db.plan.findMany({ where: { businessId: business.id, OR: [{ active: true }, { id: subscription.planId }] }, orderBy: { mealsPerWeek: "asc" } })).map((p) => ({
         id: p.id,
         name: p.name,
         mealsPerWeek: p.mealsPerWeek,
-        chargeCents: subscriptionWeeklyCharge({ mealsPerWeek: p.mealsPerWeek, perMealPriceCents: p.perMealPriceCents, deliveryFeeCents: 0, intervalCount: planInterval }).planCents,
+        chargeCents: subscriptionCharge({ mealsPerWeek: p.mealsPerWeek, perMealPriceCents: p.perMealPriceCents, deliveryFeeCents: 0 }).planCents,
       }))
     : [];
 
@@ -197,7 +197,7 @@ export default async function KitchenAccountPage({
   const zone = zoneForPostal(subscription?.postalCode ?? address?.postalCode, zones);
   const enabledDays = enabledDeliveryDays(zoneDays(zone, kitchenDayMap));
   const zoneLine = zone
-    ? `${zone.name} · ${describeDeliveryDays(enabledDays)} · ${(subscription?.deliveryFeeCents ?? 0) > 0 ? `${formatCents(subscription!.deliveryFeeCents)} delivery each week` : "free delivery"}`
+    ? `${zone.name} · ${describeDeliveryDays(enabledDays)} · ${(subscription?.deliveryFeeCents ?? 0) > 0 ? `${formatCents(subscription!.deliveryFeeCents)} delivery ${cadenceLabel(subscription!.frequency)}` : "free delivery"}`
     : zones.length && subscription
       ? "Save your delivery address below so we can place you in a delivery zone."
       : null;

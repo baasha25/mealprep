@@ -89,7 +89,8 @@ async function feeProductFor(zoneName: string): Promise<string> {
 
 /** Update (or add) the delivery-fee line on a Stripe subscription. Returns the item id, or the old one on failure. */
 async function setStripeFee(opts: { stripeSubscriptionId: string; stripeFeeItemId: string | null; feeCents: number; zoneName: string; intervalCount: 1 | 2 }): Promise<string | null> {
-  const unit = Math.max(0, opts.feeCents) * opts.intervalCount;
+  // One delivery fee per charge: an every-2-weeks plan delivers once per charge.
+  const unit = Math.max(0, opts.feeCents);
   try {
     const product = await feeProductFor(opts.zoneName);
     const price_data = { currency: PLATFORM_CURRENCY, product, unit_amount: unit, recurring: { interval: "week" as const, interval_count: opts.intervalCount } };

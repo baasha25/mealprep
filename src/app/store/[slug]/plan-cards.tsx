@@ -4,7 +4,8 @@ import { useEffect, useState, useTransition } from "react";
 import { formatCents } from "@/lib/money";
 import { dayFullName } from "@/lib/delivery-days";
 import { zoneForPostal, postalLooksComplete } from "@/lib/zones";
-import { subscriptionWeeklyCharge } from "@/lib/subscription-orders";
+import { subscriptionCharge } from "@/lib/subscription-orders";
+import { cadenceLabel } from "@/lib/subscriptions";
 import { nounsFor, type Nouns } from "@/lib/nouns";
 import { planFirstOrderDiscountCents, bpsLabel } from "@/lib/discounts";
 import { lookupFirstOrder } from "../actions";
@@ -60,7 +61,7 @@ export function PlanCards({
   const [error, setError] = useState("");
 
   // Zone-based delivery: the postal code places the subscriber in a zone; the
-  // zone decides which days are on offer and the delivery fee charged each week.
+  // zone decides which days are on offer and the delivery fee charged per delivery.
   const zonesOn = zones.length > 0;
   const [postal, setPostal] = useState("");
   const zone = zonesOn ? zoneForPostal(postal, zones) : null;
@@ -139,7 +140,6 @@ export function PlanCards({
     });
   };
 
-  const intervalCount = freq === "biweekly" ? 2 : 1;
 
   return (
     <div id="plans" className="mb-8 scroll-mt-6">
@@ -171,7 +171,7 @@ export function PlanCards({
               <div className="text-[13px] font-semibold" style={{ color: "var(--ink)" }}>Where should we deliver?</div>
               <div className="text-[11.5px]" style={{ color: "var(--muted)" }}>
                 {zone
-                  ? `${zone.name}: delivered ${zone.days.length === 1 ? `${dayFullName(zone.days[0])}s` : zone.days.map(dayFullName).join(" & ")} · ${zone.feeCents === 0 ? "free delivery" : `${formatCents(zone.feeCents)} delivery each week`}`
+                  ? `${zone.name}: delivered ${zone.days.length === 1 ? `${dayFullName(zone.days[0])}s` : zone.days.map(dayFullName).join(" & ")} · ${zone.feeCents === 0 ? "free delivery" : `${formatCents(zone.feeCents)} delivery ${cadenceLabel(freq)}`}`
                   : outsideZones
                     ? `We don't deliver to ${postal.trim().toUpperCase()} yet.`
                     : "Your postal code sets your delivery day and fee."}
@@ -258,10 +258,10 @@ export function PlanCards({
 
       <div className="grid sm:grid-cols-3 gap-3">
         {plans.map((p) => {
-          const charge = subscriptionWeeklyCharge({ mealsPerWeek: p.mealsPerWeek, perMealPriceCents: p.perMealPriceCents, deliveryFeeCents: feeCents, intervalCount });
-          // Weekly plan discount: the regular weekly price, crossed out, when it is higher.
+          const charge = subscriptionCharge({ mealsPerWeek: p.mealsPerWeek, perMealPriceCents: p.perMealPriceCents, deliveryFeeCents: feeCents });
+          // Plan discount: the regular price of a box, crossed out, when it is higher.
           const listWeeklyCents = p.mealsPerWeek * (p.listPerMealPriceCents ?? p.perMealPriceCents);
-          const discounted = listWeeklyCents > charge.weeklyPlanCents;
+          const discounted = listWeeklyCents > charge.planCents;
           const firstOffCents = firstOrderEligible ? planFirstOrderDiscountCents({ mealsPerWeek: p.mealsPerWeek, perMealPriceCents: p.perMealPriceCents, bps: firstOrderBps }) : 0;
           return (
             <div
@@ -271,7 +271,7 @@ export function PlanCards({
             >
               <div className="text-[14px] font-semibold" style={{ color: "var(--ink)" }}>{p.name}</div>
               <div className="text-[12px] mt-0.5" style={{ color: "var(--muted)" }}>
-                {p.mealsPerWeek} {N.many}/week · {formatCents(p.perMealPriceCents)}/{N.one}
+                {p.mealsPerWeek} {freq === "weekly" ? `${N.many}/week` : `${N.many} every 2 weeks`} · {formatCents(p.perMealPriceCents)}/{N.one}
               </div>
               <div className="mt-2">
                 {discounted && (
@@ -280,16 +280,16 @@ export function PlanCards({
                   </span>
                 )}
                 <span className="disp text-[20px] font-medium" style={{ color: "var(--pine)" }}>
-                  {formatCents(charge.weeklyPlanCents)}
+                  {formatCents(charge.planCents)}
                 </span>
-                <span className="text-[12px]" style={{ color: "var(--muted)" }}> /week</span>
+                <span className="text-[12px]" style={{ color: "var(--muted)" }}>{freq === "weekly" ? " /week" : " every 2 weeks"}</span>
                 {feeCents > 0 && (
                   <span className="text-[12px]" style={{ color: "var(--muted)" }}> + {formatCents(feeCents)} delivery</span>
                 )}
               </div>
               {discounted && planDiscountBps > 0 && (
                 <div className="text-[11.5px] mt-1 font-medium" style={{ color: "var(--pine)" }}>
-                  {bpsLabel(planDiscountBps)}% off every week
+                  {bpsLabel(planDiscountBps)}% off every {freq === "weekly" ? "week" : "box"}
                 </div>
               )}
               <button

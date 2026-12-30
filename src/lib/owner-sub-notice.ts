@@ -4,6 +4,7 @@
 // itself is sendOwnerSubscriptionNotice in email.ts.
 
 import { formatCents } from "@/lib/money";
+import { mealsCadence } from "@/lib/plan-change";
 
 export type OwnerNotice = { subject: string; heading: string; lines: string[] };
 
@@ -18,10 +19,13 @@ export function planChangedNotice(o: {
   /** The next delivery, when it is still open for picks (so it goes out at the new size). */
   nextDeliveryLabel: string | null;
   noun?: string;
+  /** How often they are delivered and pay: "week" (default) | "2 weeks". */
+  everyLabel?: string;
 }): OwnerNotice {
   const noun = o.noun ?? "meals";
+  const per = mealsCadence(o.everyLabel ?? "week");
   const bigger = o.newPlan.mealsPerWeek > o.oldPlan.mealsPerWeek;
-  const lines = [`${o.customerName} moved from ${o.oldPlan.name} (${o.oldPlan.mealsPerWeek} ${noun} a week) to ${o.newPlan.name} (${o.newPlan.mealsPerWeek} ${noun} a week).`];
+  const lines = [`${o.customerName} moved from ${o.oldPlan.name} (${o.oldPlan.mealsPerWeek} ${noun} ${per}) to ${o.newPlan.name} (${o.newPlan.mealsPerWeek} ${noun} ${per}).`];
   if (o.nextDeliveryLabel) {
     lines.push(`Their ${o.nextDeliveryLabel} delivery is still open, so it goes out at the new size.`);
     if (o.adjustCents > 0) lines.push(`That delivery was already paid at the old price, so ${formatCents(o.adjustCents)} is added to their next payment.`);
@@ -50,7 +54,7 @@ export function ownerPlanChangePreview(o: {
   noun?: string;
 }): string[] {
   const noun = o.noun ?? "meals";
-  const lines = [`${o.newPlan.name}: ${o.newPlan.mealsPerWeek} ${noun} a week, ${formatCents(o.newChargeCents)} every ${o.everyLabel}, starting with their next payment.`];
+  const lines = [`${o.newPlan.name}: ${o.newPlan.mealsPerWeek} ${noun} ${mealsCadence(o.everyLabel)}, ${formatCents(o.newChargeCents)} every ${o.everyLabel}, starting with their next payment.`];
   if (o.nextDeliveryOpen && o.nextDeliveryLabel) {
     if (o.adjustCents > 0) lines.push(`Their ${o.nextDeliveryLabel} delivery is still open and already paid at the old price, so it goes out at the new size and ${formatCents(o.adjustCents)} is added to their next payment.`);
     else if (o.adjustCents < 0) lines.push(`Their ${o.nextDeliveryLabel} delivery is still open and already paid at the old price, so it goes out at the new size and ${formatCents(-o.adjustCents)} comes off their next payment.`);
