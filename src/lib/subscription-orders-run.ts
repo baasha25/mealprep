@@ -7,6 +7,7 @@ import type { ZoneLike } from "@/lib/zones";
 import { deliveryLockAt } from "@/lib/subscriptions";
 import { mealOnDay, weekdayAbbr } from "@/lib/menu-days";
 import { noPickCreditDue, creditNoPickSkip } from "@/lib/no-pick-credit";
+import { applyPendingFirstOrder } from "@/lib/discounts";
 import { dueDeliveryDates, autoPickItems, subscriptionOrderTotals, extrasForDelivery, beyondPlanCents, parseNoPick, type NoPickBehaviour, type PickItem } from "@/lib/subscription-orders";
 
 export type MaterializeSummary = { scanned: number; created: number; chefChoice: number; skippedNoPick: number; noPickCredited: number; extrasBilled: number; errors: number };
@@ -183,6 +184,8 @@ export async function materializeSubscriptionOrders(opts: { now?: Date; business
       const feeDate = cycle[0]?.getTime();
       let skippedForNoPick = false;
       const madeNow: Date[] = [];
+      // What is left of a first-order discount given at sign-up (0 for nearly everyone).
+      let pendingFirstOrder = sub.firstOrderDiscountCents;
 
       for (const date of due) {
         const sel = sub.selections.find((s) => s.deliveryDate.getTime() === date.getTime());
@@ -235,7 +238,10 @@ export async function materializeSubscriptionOrders(opts: { now?: Date; business
           deliveryFeeCents: date.getTime() === feeDate ? sub.deliveryFeeCents : 0,
         });
         const upgradesTotal = upgradeLines.reduce((s, l) => s + l.qty * l.deltaCents, 0);
-        const totals = { ...base, subtotalCents: base.subtotalCents + upgradesTotal, totalCents: base.totalCents + upgradesTotal };
+        // First-order discount given at sign-up (already off the first payment):
+        // the first box records it, so the order shows what was really charged.
+        const firstOrderCents = applyPendingFirstOrder({ pendingCents: pendingFirstOrder, subtotalCents: base.subtotalCents });
+        const totals = { ...base, subtotalCents: base.subtotalCents + upgradesTotal, totalCents: base.totalCents + upgradesTotal - firstOrderCents };
         // Extras beyond the plan (across this cycle's deliveries), at the plan's per-meal price.
         const earlier = sub.orders.filter((o) => o.deliveryDate && cycle.some((c) => c.getTime() === o.deliveryDate!.getTime()) && o.deliveryDate.getTime() < date.getTime());
         const extrasCount = chef
@@ -267,6 +273,7 @@ export async function materializeSubscriptionOrders(opts: { now?: Date; business
               taxCents: totals.taxCents,
               feesCents: totals.feesCents,
               totalCents: totals.totalCents,
+              firstOrderDiscountCents: firstOrderCents,
               extrasCount,
               extrasCents,
               items: {
@@ -283,6 +290,10 @@ export async function materializeSubscriptionOrders(opts: { now?: Date; business
             },
             select: { id: true },
           });
+          if (firstOrderCents > 0) {
+            pendingFirstOrder -= firstOrderCents;
+            await db.subscription.update({ where: { id: sub.id }, data: { firstOrderDiscountCents: pendingFirstOrder } });
+          }
           summary.created++;
           madeNow.push(date);
           if (chef) summary.chefChoice++;

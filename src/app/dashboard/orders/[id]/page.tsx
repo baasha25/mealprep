@@ -39,8 +39,10 @@ export default async function OrderDetailPage({
     ? new Intl.DateTimeFormat("en-US", { timeZone: etSettings?.timezone || DEFAULT_TIMEZONE, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(etransferDeadline(order.createdAt, etSettings?.etransferHoldHours))
     : "";
 
+  const firstOrderCents = Math.max(0, order.firstOrderDiscountCents);
+  // Everything else that came off (coupon, points, subscribe & save).
   const discountsCents =
-    order.subtotalCents + order.taxCents + order.feesCents - order.totalCents;
+    order.subtotalCents + order.taxCents + order.feesCents - order.totalCents - firstOrderCents;
 
   return (
     <Page>
@@ -117,6 +119,9 @@ export default async function OrderDetailPage({
             style={{ borderTop: "1px solid var(--line)" }}
           >
             <Row l="Subtotal" v={formatCents(order.subtotalCents)} />
+            {firstOrderCents > 0 && (
+              <Row l="First-order discount" v={`−${formatCents(firstOrderCents)}`} green />
+            )}
             {discountsCents > 0 && (
               <Row l="Discounts" v={`−${formatCents(discountsCents)}`} green />
             )}

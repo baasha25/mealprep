@@ -105,6 +105,8 @@ export async function ensureSubscriptionFromCheckout(
       zone: zone?.name ?? (session.metadata?.zone || null),
       deliveryFeeCents,
       stripeFeeItemId,
+      // Taken off the first payment at checkout; the first box's order records it.
+      firstOrderDiscountCents: Math.max(0, parseInt(session.metadata?.firstOrderDiscountCents ?? "0", 10) || 0),
       stripeSubscriptionId: subId,
     },
   });

@@ -186,6 +186,7 @@ type OrderRow = {
   feesCents: number;
   totalCents: number;
   giftRedeemedCents: number;
+  firstOrderDiscountCents?: number;
   extrasCount?: number;
   extrasCents?: number;
   status?: string;
@@ -211,6 +212,10 @@ function itemsTable(items: OrderRow["items"]): string {
 
 function totalsTable(o: OrderRow, chargedLabel: string): string {
   const amount = Math.max(0, o.totalCents - o.giftRedeemedCents);
+  // What came off between the subtotal and the total: the automatic first-order
+  // discount on its own line, anything else (coupon, points, subscribe & save) together.
+  const firstOrder = Math.max(0, o.firstOrderDiscountCents ?? 0);
+  const otherDiscounts = o.subtotalCents + o.taxCents + o.feesCents - o.totalCents - firstOrder;
   const line = (label: string, value: string, strong = false) => `
     <tr>
       <td style="padding:4px 0;color:${strong ? INK : SOFT};font-size:${strong ? "15px" : "13px"};font-weight:${strong ? "600" : "400"};">${label}</td>
@@ -218,6 +223,8 @@ function totalsTable(o: OrderRow, chargedLabel: string): string {
     </tr>`;
   return `<table style="width:100%;border-collapse:collapse;">
     ${line("Subtotal", formatCents(o.subtotalCents))}
+    ${firstOrder > 0 ? line("First-order discount", `− ${formatCents(firstOrder)}`) : ""}
+    ${otherDiscounts > 0 ? line("Discounts", `− ${formatCents(otherDiscounts)}`) : ""}
     ${o.feesCents ? line("Fees", formatCents(o.feesCents)) : ""}
     ${o.taxCents ? line("Tax", formatCents(o.taxCents)) : ""}
     ${o.giftRedeemedCents ? line("Gift card", `− ${formatCents(o.giftRedeemedCents)}`) : ""}

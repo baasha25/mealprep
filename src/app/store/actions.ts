@@ -13,6 +13,7 @@ import { effectiveTier, type TierKey } from "@/lib/tiers";
 import { sendOrderConfirmation, sendOwnerNewOrder, sendEtransferInstructions } from "@/lib/email";
 import { ETRANSFER, etransferOffer } from "@/lib/etransfer";
 import { computeOrder, type AppliedCoupon } from "@/lib/pricing";
+import { firstOrderBpsFor } from "@/lib/first-order";
 import { nounsFor } from "@/lib/nouns";
 import { nextCutoffAt, upcomingDeliveries, DEFAULT_TIMEZONE } from "@/lib/cutoff";
 import { enabledDeliveryDays } from "@/lib/delivery-days";
@@ -51,6 +52,24 @@ export async function lookupLoyalty(slug: string, rawEmail: string): Promise<Loy
     valueCents: redeemableValueCents(customer.loyaltyPoints, centsPerPoint),
     centsPerPoint,
   };
+}
+
+/* --------------------------- First-order discount --------------------------- */
+
+/**
+ * Does this email get the kitchen's automatic first-order discount? Lets the
+ * cart show the saving once the customer has typed their email. placeOrder
+ * decides again on the server; this is only for display.
+ */
+export async function lookupFirstOrder(slug: string, rawEmail: string): Promise<{ eligible: boolean }> {
+  const email = rawEmail.trim().toLowerCase();
+  if (!/^\S+@\S+\.\S+$/.test(email)) return { eligible: false };
+  // Same guard as the points lookup: a stranger can't probe who has ordered here.
+  if (!(await rateLimit("store-lookup", await clientIp(), 30, "10 m")).ok) return { eligible: false };
+  const business = await getStorefrontBusiness(slug);
+  const settingBps = business?.settings?.firstOrderDiscountBps ?? 0;
+  if (!business || settingBps <= 0) return { eligible: false };
+  return { eligible: (await firstOrderBpsFor({ businessId: business.id, email, settingBps })) > 0 };
 }
 
 /* ------------------------------- Coupons ------------------------------- */
@@ -289,6 +308,9 @@ export async function placeOrder(input: PlaceOrderInputT): Promise<PlaceOrderRes
     select: { id: true, loyaltyPoints: true, referredById: true, referralCode: true },
   });
   const isNewCustomer = !existing;
+  // Automatic first-order discount: the kitchen's percent when this email has
+  // never ordered here, else 0. Decided here, never taken from the browser.
+  const firstOrderBps = await firstOrderBpsFor({ businessId: business.id, email: data.customer.email, settingBps: s.firstOrderDiscountBps });
 
   // Base totals (pre-redemption) to know how much loyalty can offset.
   const base = computeOrder({
@@ -296,6 +318,7 @@ export async function placeOrder(input: PlaceOrderInputT): Promise<PlaceOrderRes
     settings: pricing,
     subscribe: data.subscribe,
     coupon: appliedCoupon,
+    firstOrderBps,
   });
 
   if (base.itemCount === 0) return { ok: false, message: "Your cart is empty." };
@@ -308,7 +331,7 @@ export async function placeOrder(input: PlaceOrderInputT): Promise<PlaceOrderRes
 
   // Loyalty redemption (only if enabled and the customer already has a balance).
   const balance = existing?.loyaltyPoints ?? 0;
-  const redeemCapCents = base.subtotalCents - base.subDiscountCents - base.couponCents;
+  const redeemCapCents = base.subtotalCents - base.subDiscountCents - base.couponCents - base.firstOrderCents;
   const requestedRedeem = data.redeemPoints ?? 0;
   const redemption =
     s.loyaltyEnabled && balance > 0 && requestedRedeem > 0
@@ -321,6 +344,7 @@ export async function placeOrder(input: PlaceOrderInputT): Promise<PlaceOrderRes
     subscribe: data.subscribe,
     coupon: appliedCoupon,
     redeemCents: redemption.cents,
+    firstOrderBps,
   });
 
   // Gift card — stored-value tender applied to the final total (capped at balance).
@@ -389,6 +413,7 @@ export async function placeOrder(input: PlaceOrderInputT): Promise<PlaceOrderRes
       feesCents: totals.feesCents,
       totalCents: totals.totalCents,
       giftRedeemedCents: giftAppliedCents,
+      firstOrderDiscountCents: totals.firstOrderCents,
       items: { create: lineItems },
     },
   });

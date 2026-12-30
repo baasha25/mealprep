@@ -292,6 +292,11 @@ model BusinessSettings {
 
   // Pricing / fees (money in cents, rates in basis points)
   subDiscountBps     Int @default(1500) // 15% subscription discount
+  // Automatic discounts the kitchen sets (0 = off). First order: taken off a new
+  // customer's first one-time order, or the first box of a new plan. Weekly plan:
+  // taken off every plan's regular per-meal price (see Plan.listPerMealPriceCents).
+  firstOrderDiscountBps Int @default(0)
+  planDiscountBps       Int @default(0)
   deliveryFeeCents   Int @default(499)
   processingFeeCents Int @default(150)
   taxRateBps         Int @default(800) // 8%
@@ -727,7 +732,10 @@ model Plan {
   business          Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
   name              String
   mealsPerWeek      Int
-  perMealPriceCents Int
+  perMealPriceCents Int // what a subscriber is charged per meal (after the kitchen's weekly plan discount)
+  // The regular per-meal price the kitchen typed, before BusinessSettings.planDiscountBps.
+  // Null = same as perMealPriceCents (plans made before the discount existed).
+  listPerMealPriceCents Int?
   active            Boolean  @default(true)
 
   subscriptions Subscription[]
@@ -758,6 +766,9 @@ model Subscription {
   zone                 String?
   deliveryFeeCents     Int          @default(0)
   stripeFeeItemId      String?
+  // First-order discount given at plan sign-up, waiting for the first box: the
+  // first delivery's order records it and sets this back to 0.
+  firstOrderDiscountCents Int       @default(0)
   stripeSubscriptionId String?
   createdAt            DateTime     @default(now())
   updatedAt            DateTime     @updatedAt
@@ -816,6 +827,7 @@ model Order {
   feesCents             Int           @default(0)
   totalCents            Int           @default(0)
   giftRedeemedCents     Int           @default(0) // stored-value tender applied at checkout
+  firstOrderDiscountCents Int         @default(0) // automatic first-order discount taken off this order (already out of totalCents)
   // Subscription deliveries: meals picked beyond the plan's count, priced at the
   // plan's per-meal rate and billed on the next plan payment as one invoice item.
   extrasCount           Int           @default(0)

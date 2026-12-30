@@ -1,11 +1,13 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { formatCents } from "@/lib/money";
 import { dayFullName } from "@/lib/delivery-days";
 import { zoneForPostal, postalLooksComplete } from "@/lib/zones";
 import { subscriptionWeeklyCharge } from "@/lib/subscription-orders";
 import { nounsFor, type Nouns } from "@/lib/nouns";
+import { planFirstOrderDiscountCents, bpsLabel } from "@/lib/discounts";
+import { lookupFirstOrder } from "../actions";
 import { startPlanSubscription } from "./subscribe-actions";
 
 export type PlanCard = {
@@ -13,6 +15,8 @@ export type PlanCard = {
   name: string;
   mealsPerWeek: number;
   perMealPriceCents: number;
+  /** Regular per-meal price, before the kitchen's weekly plan discount (same as the price when there is none). */
+  listPerMealPriceCents?: number;
 };
 
 /** A delivery zone as the plan picker needs it: its prefixes, its days, its weekly fee. */
@@ -33,6 +37,8 @@ export function PlanCards({
   deliveryDays = [],
   zones = [],
   nouns,
+  planDiscountBps = 0,
+  firstOrderBps = 0,
 }: {
   slug: string;
   plans: PlanCard[];
@@ -42,6 +48,10 @@ export function PlanCards({
   /** Delivery zones (empty = off). With zones, the postal code picks the days and the weekly fee. */
   zones?: PlanZone[];
   nouns?: Nouns;
+  /** The kitchen's weekly plan discount, for the label beside the crossed-out regular price. */
+  planDiscountBps?: number;
+  /** The kitchen's automatic first-order discount (0 = off). On: sign-up asks for an email first. */
+  firstOrderBps?: number;
 }) {
   const N = nouns ?? nounsFor("meal");
   const [freq, setFreq] = useState<"weekly" | "biweekly">("weekly");
@@ -77,8 +87,35 @@ export function PlanCards({
       return offeredDays.filter((x) => cur.includes(x) || x === d);
     });
 
+  // First-order discount: a new customer gets it off their first box. We need
+  // their email before checkout to know they are new; the same email is then
+  // fixed on the payment page, so the discount goes to the person it was checked for.
+  const firstOrderOn = firstOrderBps > 0;
+  const [email, setEmail] = useState("");
+  const emailNow = email.trim().toLowerCase();
+  const emailOk = /^\S+@\S+\.\S+$/.test(emailNow);
+  const [firstOrder, setFirstOrder] = useState<{ email: string; eligible: boolean } | null>(null);
+  const firstOrderEligible = firstOrderOn && firstOrder?.email === emailNow && firstOrder.eligible;
+  const returningCustomer = firstOrderOn && emailOk && firstOrder?.email === emailNow && !firstOrder.eligible;
+  useEffect(() => {
+    if (!firstOrderOn || !emailOk || firstOrder?.email === emailNow) return;
+    let stale = false;
+    const t = setTimeout(async () => {
+      const r = await lookupFirstOrder(slug, emailNow);
+      if (!stale) setFirstOrder({ email: emailNow, eligible: r.eligible });
+    }, 500);
+    return () => {
+      stale = true;
+      clearTimeout(t);
+    };
+  }, [firstOrderOn, emailOk, emailNow, firstOrder?.email, slug]);
+
   const subscribe = (planId: string) => {
     setError("");
+    if (firstOrderOn && !emailOk) {
+      setError("Enter your email first, so we can check for your first-order discount.");
+      return;
+    }
     if (needPostal) {
       setError(outsideZones ? `We don't deliver to ${postal.trim().toUpperCase()} yet.` : "Enter your postal code so we can find your delivery day.");
       return;
@@ -91,6 +128,7 @@ export function PlanCards({
         frequency: freq,
         deliveryDays: canChooseDays ? pickedDays : undefined,
         postalCode: zonesOn ? postal : undefined,
+        email: firstOrderOn ? emailNow : undefined,
       });
       if (r.ok) {
         window.location.href = r.url;
@@ -152,6 +190,33 @@ export function PlanCards({
         </div>
       )}
 
+      {firstOrderOn && (
+        <div className="rounded-xl border p-3.5 mb-3" style={{ borderColor: "var(--line)", background: "var(--surface)" }}>
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <div className="text-[13px] font-semibold" style={{ color: "var(--ink)" }}>New here? {bpsLabel(firstOrderBps)}% off your first box</div>
+              <div className="text-[11.5px]" style={{ color: "var(--muted)" }}>
+                {firstOrderEligible
+                  ? "It comes off your first payment by itself. No code needed."
+                  : returningCustomer
+                    ? "Welcome back. This one is for first orders, so your plan is at the regular price."
+                    : "Enter your email and it comes off your first payment by itself."}
+              </div>
+            </div>
+            <input
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="Email"
+              type="email"
+              autoComplete="email"
+              aria-label="Email"
+              className="px-3 py-2 rounded-md border text-[13px] outline-none w-56 max-w-full"
+              style={{ borderColor: "var(--line)", background: "var(--paper)", color: "var(--ink)" }}
+            />
+          </div>
+        </div>
+      )}
+
       {canChooseDays && (
         <div
           className="rounded-xl border p-3.5 mb-3"
@@ -194,6 +259,10 @@ export function PlanCards({
       <div className="grid sm:grid-cols-3 gap-3">
         {plans.map((p) => {
           const charge = subscriptionWeeklyCharge({ mealsPerWeek: p.mealsPerWeek, perMealPriceCents: p.perMealPriceCents, deliveryFeeCents: feeCents, intervalCount });
+          // Weekly plan discount: the regular weekly price, crossed out, when it is higher.
+          const listWeeklyCents = p.mealsPerWeek * (p.listPerMealPriceCents ?? p.perMealPriceCents);
+          const discounted = listWeeklyCents > charge.weeklyPlanCents;
+          const firstOffCents = firstOrderEligible ? planFirstOrderDiscountCents({ mealsPerWeek: p.mealsPerWeek, perMealPriceCents: p.perMealPriceCents, bps: firstOrderBps }) : 0;
           return (
             <div
               key={p.id}
@@ -205,6 +274,11 @@ export function PlanCards({
                 {p.mealsPerWeek} {N.many}/week · {formatCents(p.perMealPriceCents)}/{N.one}
               </div>
               <div className="mt-2">
+                {discounted && (
+                  <span className="text-[13px] line-through mr-1.5" style={{ color: "var(--muted)" }}>
+                    {formatCents(listWeeklyCents)}
+                  </span>
+                )}
                 <span className="disp text-[20px] font-medium" style={{ color: "var(--pine)" }}>
                   {formatCents(charge.weeklyPlanCents)}
                 </span>
@@ -213,6 +287,11 @@ export function PlanCards({
                   <span className="text-[12px]" style={{ color: "var(--muted)" }}> + {formatCents(feeCents)} delivery</span>
                 )}
               </div>
+              {discounted && planDiscountBps > 0 && (
+                <div className="text-[11.5px] mt-1 font-medium" style={{ color: "var(--pine)" }}>
+                  {bpsLabel(planDiscountBps)}% off every week
+                </div>
+              )}
               <button
                 onClick={() => subscribe(p.id)}
                 disabled={pending}
@@ -230,6 +309,11 @@ export function PlanCards({
               </button>
               <div className="text-[11px] mt-1.5 text-center" style={{ color: "var(--muted)" }}>
                 Billed {freq === "weekly" ? "weekly" : "every 2 weeks"} · {formatCents(charge.totalCents)}/charge
+                {firstOffCents > 0 && (
+                  <span className="block" style={{ color: "var(--pine)" }}>
+                    First payment {formatCents(Math.max(0, charge.totalCents - firstOffCents))} ({formatCents(firstOffCents)} off your first box)
+                  </span>
+                )}
               </div>
             </div>
           );

@@ -54,6 +54,8 @@ export default async function SettingsPage() {
     isPro: effectiveTier({ tier: business.tier as TierKey, trialEndsAt: business.trialEndsAt }) === "pro",
     tier: business.tier as TierKey,
     subDiscount: bpsToPercent(settings.subDiscountBps),
+    firstOrderDiscount: bpsToPercent(settings.firstOrderDiscountBps),
+    planDiscount: bpsToPercent(settings.planDiscountBps),
     taxRate: bpsToPercent(settings.taxRateBps),
     platformFee: bpsToPercent(settings.platformFeeBps),
     deliveryFee: centsToDollars(settings.deliveryFeeCents),

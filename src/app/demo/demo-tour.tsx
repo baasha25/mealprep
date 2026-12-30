@@ -213,6 +213,7 @@ const STEPS: Step[] = [
       "Run coupons, and sell gift cards on your storefront that customers redeem at checkout. Send email campaigns from ready-made templates for the week — or let PrepFlow write one in your voice. Abandoned-cart nudges, win-back and review requests run on their own.",
     points: [
       "Create coupons; issue a gift card yourself or let customers buy one online, paid by card",
+      "Automatic discounts, no code: a percent off a new customer's first order, and a percent off your meal plans every week",
       "Campaign templates for the season, or \"write it for me\"",
       "Win-back, abandoned-checkout and review emails, automatic",
       "A weekly \"this week's menu is up\" email on the day you choose, with unsubscribe built in",

@@ -274,6 +274,7 @@ export default async function StorePage({
     cardUnavailable: kitchenCardBlocked(business),
     smsAvailable: Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_FROM) && s.notifyCutoffSms,
     subscriptionsOnly: s.subscriptionsOnly,
+    firstOrderDiscountBps: s.firstOrderDiscountBps,
     isDemo: business.isDemo,
     demoPostal: business.isDemo ? (zoneRows[0]?.postalPrefixes[0] ? `${zoneRows[0].postalPrefixes[0]} 1A2` : "") : undefined,
     subDiscountBps: s.subDiscountBps,
@@ -368,11 +369,15 @@ export default async function StorePage({
               name: p.name,
               mealsPerWeek: p.mealsPerWeek,
               perMealPriceCents: p.perMealPriceCents,
+              listPerMealPriceCents: p.listPerMealPriceCents ?? p.perMealPriceCents,
             }))}
             subDiscountPct={Math.round(s.subDiscountBps / 100)}
             deliveryDays={enabledDays}
             zones={planZones}
             nouns={nouns}
+            planDiscountBps={s.planDiscountBps}
+            // The sandbox starts a plan with no payment, so there is nothing to take a first-order discount off.
+            firstOrderBps={business.isDemo ? 0 : s.firstOrderDiscountBps}
           />
         )}
 

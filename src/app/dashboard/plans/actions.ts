@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireOwner, assertWritable } from "@/lib/auth";
 import { dollarsToCents } from "@/lib/money";
+import { discountedPerMealCents } from "@/lib/discounts";
 
 export type PlanActionState = { ok: boolean; message?: string };
 
@@ -25,10 +26,16 @@ export async function savePlan(input: PlanInputT): Promise<PlanActionState> {
   if (!parsed.success) {
     return { ok: false, message: parsed.error.issues[0]?.message ?? "Invalid plan." };
   }
+  // The owner types the REGULAR per-meal price. What a subscriber is charged is
+  // that price less the kitchen's weekly plan discount (Settings), worked out
+  // here so every billing path can keep reading perMealPriceCents.
+  const settings = await db.businessSettings.findUnique({ where: { businessId: business.id }, select: { planDiscountBps: true } });
+  const listCents = dollarsToCents(parsed.data.perMealPrice);
   const data = {
     name: parsed.data.name,
     mealsPerWeek: parsed.data.mealsPerWeek,
-    perMealPriceCents: dollarsToCents(parsed.data.perMealPrice),
+    listPerMealPriceCents: listCents,
+    perMealPriceCents: discountedPerMealCents(listCents, settings?.planDiscountBps ?? 0),
   };
 
   if (parsed.data.id) {

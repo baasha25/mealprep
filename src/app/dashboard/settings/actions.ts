@@ -10,6 +10,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireBusiness, requireOwner, assertWritable } from "@/lib/auth";
 import { dollarsToCents, percentToBps } from "@/lib/money";
+import { discountedPerMealCents, planListPerMealCents } from "@/lib/discounts";
 import { TIERS } from "@/lib/tiers";
 import { TIMEZONE_VALUES, DEFAULT_TIMEZONE } from "@/lib/cutoff";
 import {
@@ -39,6 +40,9 @@ const SettingsInput = z.object({
     z.string().max(253).refine((h) => h === "" || isValidHostname(h), "Enter a hostname like order.yourkitchen.com (no https:// or path)"),
   ),
   subDiscount: z.coerce.number().min(0).max(100),
+  // Automatic discounts (0 = off). Capped so a typo can't give the food away.
+  firstOrderDiscount: z.coerce.number().min(0, "Can't be negative").max(90, "90% at most"),
+  planDiscount: z.coerce.number().min(0, "Can't be negative").max(90, "90% at most"),
   taxRate: z.coerce.number().min(0).max(100),
   tier: z.enum(["starter", "growth", "pro"]),
   vertical: z.enum(VERTICALS),
@@ -134,6 +138,8 @@ export async function updateSettings(
     logoUrl: formData.get("logoUrl"),
     customDomain: formData.get("customDomain") ?? "",
     subDiscount: formData.get("subDiscount"),
+    firstOrderDiscount: formData.get("firstOrderDiscount") ?? 0,
+    planDiscount: formData.get("planDiscount") ?? 0,
     taxRate: formData.get("taxRate"),
     tier: formData.get("tier"),
     vertical: formData.get("vertical") ?? "meal_prep",
@@ -217,8 +223,26 @@ export async function updateSettings(
     if (taken) return { ok: false, message: "That domain is already connected to another kitchen.", errors: { customDomain: "Already in use" } };
   }
 
+  // Weekly plan discount: every plan's subscriber price is its regular price less
+  // this percent. When the percent changes, re-price the kitchen's plans in the
+  // same transaction (always from the regular price, so it never compounds).
+  // New sign-ups pay the new price; a current subscriber's card keeps being
+  // charged what they joined at, exactly as when a plan's price is edited.
+  const currentSettings = await db.businessSettings.findUnique({ where: { businessId: business.id }, select: { planDiscountBps: true, firstOrderDiscountBps: true } });
+  // A form without the field (a page left open across an update) changes nothing.
+  const planDiscountBps = formData.has("planDiscount") ? percentToBps(d.planDiscount) : (currentSettings?.planDiscountBps ?? 0);
+  const firstOrderDiscountBps = formData.has("firstOrderDiscount") ? percentToBps(d.firstOrderDiscount) : (currentSettings?.firstOrderDiscountBps ?? 0);
+  const plansToReprice =
+    (currentSettings?.planDiscountBps ?? 0) === planDiscountBps
+      ? []
+      : await db.plan.findMany({ where: { businessId: business.id }, select: { id: true, perMealPriceCents: true, listPerMealPriceCents: true } });
+
   // Business identity + settings updated atomically, scoped to this tenant.
   await db.$transaction([
+    ...plansToReprice.map((pl) => {
+      const list = planListPerMealCents(pl);
+      return db.plan.update({ where: { id: pl.id }, data: { listPerMealPriceCents: list, perMealPriceCents: discountedPerMealCents(list, planDiscountBps) } });
+    }),
     db.business.update({
       where: { id: business.id },
       data: { name: d.name, brandColor: d.brandColor, logoUrl: d.logoUrl, customDomain: d.customDomain || null, tier: effectiveTier, vertical: d.vertical, sharePartnerStats: d.sharePartnerStats, postalCode: d.postalCode },
@@ -228,6 +252,8 @@ export async function updateSettings(
       create: {
         businessId: business.id,
         subDiscountBps: percentToBps(d.subDiscount),
+        firstOrderDiscountBps,
+        planDiscountBps,
         taxRateBps: percentToBps(d.taxRate),
         platformFeeBps: TIERS[effectiveTier].platformFeeBps,
         deliveryFeeCents: dollarsToCents(d.deliveryFee),
@@ -280,6 +306,8 @@ export async function updateSettings(
       },
       update: {
         subDiscountBps: percentToBps(d.subDiscount),
+        firstOrderDiscountBps,
+        planDiscountBps,
         taxRateBps: percentToBps(d.taxRate),
         platformFeeBps: TIERS[effectiveTier].platformFeeBps,
         deliveryFeeCents: dollarsToCents(d.deliveryFee),

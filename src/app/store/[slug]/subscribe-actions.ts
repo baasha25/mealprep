@@ -10,6 +10,8 @@ import { enabledDeliveryDays, sanitizePreferredDays } from "@/lib/delivery-days"
 import { kitchenDaysWithZones, zoneForPostal, zoneDays, zoneFeeCents, normalizePostal, type ZoneLike } from "@/lib/zones";
 import { subscriptionWeeklyCharge } from "@/lib/subscription-orders";
 import { createDemoSubscription } from "@/lib/billing";
+import { planFirstOrderDiscountCents } from "@/lib/discounts";
+import { firstOrderBpsFor } from "@/lib/first-order";
 
 const Input = z.object({
   slug: z.string().min(1),
@@ -101,6 +103,24 @@ export async function startPlanSubscription(input: unknown): Promise<SubscribeRe
   const connected = business.stripeChargesEnabled && business.stripeAccountId;
   const feePct = (business.settings?.platformFeeBps ?? 0) / 100;
 
+  // Automatic first-order discount: a new customer gets the kitchen's percent
+  // off their first box (one week of meals; not the delivery fee, not later
+  // weeks). It needs the email up front: we check it has never ordered here,
+  // and fix the same email on the payment page so the discount can't be moved
+  // to someone else. A one-time Stripe coupon takes it off the first invoice.
+  const firstOrderSetting = business.settings?.firstOrderDiscountBps ?? 0;
+  if (firstOrderSetting > 0 && !email) {
+    return { ok: false, message: "Enter your email first, so we can check for your first-order discount." };
+  }
+  const firstOrderBps = await firstOrderBpsFor({ businessId: business.id, email, settingBps: firstOrderSetting });
+  const firstOrderCents = planFirstOrderDiscountCents({ mealsPerWeek: plan.mealsPerWeek, perMealPriceCents: plan.perMealPriceCents, bps: firstOrderBps });
+  let couponId: string | null = null;
+  if (firstOrderCents > 0) {
+    couponId = await firstOrderCoupon(business.id, firstOrderCents);
+    // Never fall through to a full-price checkout the customer was told is discounted.
+    if (!couponId) return { ok: false, message: "Couldn't start checkout. Please try again." };
+  }
+
   const subMeta = {
     businessId: business.id,
     planId: plan.id,
@@ -109,6 +129,7 @@ export async function startPlanSubscription(input: unknown): Promise<SubscribeRe
     postalCode,
     zone: zone?.name ?? "",
     deliveryFeeCents: String(deliveryFeeCents),
+    firstOrderDiscountCents: String(firstOrderCents),
   };
   const session = await stripe.checkout.sessions.create({
     mode: "subscription",
@@ -140,6 +161,7 @@ export async function startPlanSubscription(input: unknown): Promise<SubscribeRe
           ]
         : []),
     ],
+    ...(couponId ? { discounts: [{ coupon: couponId }] } : {}),
     metadata: subMeta,
     subscription_data: {
       metadata: subMeta,
@@ -160,4 +182,32 @@ export async function startPlanSubscription(input: unknown): Promise<SubscribeRe
   return session.url
     ? { ok: true, url: session.url }
     : { ok: false, message: "Couldn't start checkout." };
+}
+
+/**
+ * The Stripe coupon that takes a first-order discount off a new plan's first
+ * invoice: a fixed amount, applied once. One coupon per kitchen and amount,
+ * reused, so the coupon list stays short. Null when Stripe refuses.
+ */
+async function firstOrderCoupon(businessId: string, cents: number): Promise<string | null> {
+  const id = `pf-first-${businessId}-${cents}`;
+  try {
+    await stripe.coupons.retrieve(id);
+    return id;
+  } catch {
+    // not made yet
+  }
+  try {
+    await stripe.coupons.create({ id, amount_off: cents, currency: PLATFORM_CURRENCY, duration: "once", name: "First-order discount" });
+    return id;
+  } catch {
+    // Two sign-ups at once: the other one made it first.
+    try {
+      await stripe.coupons.retrieve(id);
+      return id;
+    } catch (err) {
+      console.error(`[stripe] could not make first-order coupon ${id}:`, err);
+      return null;
+    }
+  }
 }

@@ -1,6 +1,7 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "prepflow-dev", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev:stub"], "port": 3000, "autoPort": true }
+    { "name": "prepflow-dev", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev:stub"], "port": 3000, "autoPort": true },
+    { "name": "prepflow-dev-no-email", "runtimeExecutable": "env", "runtimeArgs": ["RESEND_API_KEY=", "npm", "run", "dev:stub"], "port": 3000, "autoPort": true }
   ]
 }

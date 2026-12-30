@@ -24,6 +24,7 @@ import {
 import { formatCents } from "@/lib/money";
 import { resolveSelections, optionsKeyOf, nameWithOptions } from "@/lib/meal-options";
 import { computeOrder, type PricingSettings } from "@/lib/pricing";
+import { bpsLabel } from "@/lib/discounts";
 import { zoneForPostal, postalLooksComplete } from "@/lib/zones";
 import { countNoun, nounsFor, type Nouns } from "@/lib/nouns";
 import { mealOnDay, dayTabs, lineDateFor, describeMealDays } from "@/lib/menu-days";
@@ -31,6 +32,7 @@ import {
   lookupCoupon,
   lookupGiftCard,
   lookupLoyalty,
+  lookupFirstOrder,
   placeOrder,
   type CouponResult,
   type GiftCardResult,
@@ -95,6 +97,8 @@ export type StoreSettings = PricingSettings & {
   // Plans-only kitchens: the menu is what subscribers pick from each week; there
   // is no one-time cart (no Add buttons, no checkout panel).
   subscriptionsOnly?: boolean;
+  /** The kitchen's automatic first-order discount, in basis points (0 = off). */
+  firstOrderDiscountBps?: number;
   // Sales sandbox: offer a one-tap demo customer and say plainly that nothing is charged.
   isDemo?: boolean;
   demoPostal?: string;
@@ -281,6 +285,10 @@ export function Storefront({
     dateOptions.find((o) => o.value === v)?.label ?? v;
   const [loyalty, setLoyalty] = useState<LoyaltyLookup | null>(null);
   const [applyLoyalty, setApplyLoyalty] = useState(false);
+  // First-order discount: which email we last asked about, and the answer. The
+  // discount shows only once the server has said this email is a new customer.
+  const firstOrderBpsSetting = settings.firstOrderDiscountBps ?? 0;
+  const [firstOrder, setFirstOrder] = useState<{ email: string; eligible: boolean } | null>(null);
   const [referralInput, setReferralInput] = useState("");
   const [placed, setPlaced] = useState<{ orderId: string; subscription: boolean; demo?: boolean } | null>(null);
   const fillDemoCustomer = () =>
@@ -319,7 +327,9 @@ export function Storefront({
   const appliedCoupon =
     coupon && coupon.valid ? { type: coupon.type, value: coupon.value } : null;
   const redeemCents = applyLoyalty && loyalty?.found ? loyalty.valueCents : 0;
-  const totals = computeOrder({ lines, settings: pricingSettings, subscribe, coupon: appliedCoupon, redeemCents });
+  const emailNow = form.email.trim().toLowerCase();
+  const firstOrderEligible = firstOrderBpsSetting > 0 && firstOrder?.email === emailNow && firstOrder.eligible;
+  const totals = computeOrder({ lines, settings: pricingSettings, subscribe, coupon: appliedCoupon, redeemCents, firstOrderBps: firstOrderEligible ? firstOrderBpsSetting : 0 });
   // Gift card is stored-value tender applied to the final total.
   const giftAppliedCents = giftCard?.valid ? Math.min(giftCard.balanceCents, totals.totalCents) : 0;
   const amountDueCents = Math.max(0, totals.totalCents - giftAppliedCents);
@@ -347,6 +357,22 @@ export function Storefront({
       if (!r.found) setApplyLoyalty(false);
     });
   };
+
+  // First-order discount: once a full email is in the box (typed, pre-filled or
+  // the demo customer), ask whether it is a new customer. Waits for a pause in
+  // typing, and a late answer for an email since changed is ignored.
+  useEffect(() => {
+    if (firstOrderBpsSetting <= 0 || !/^\S+@\S+\.\S+$/.test(emailNow) || firstOrder?.email === emailNow) return;
+    let stale = false;
+    const t = setTimeout(async () => {
+      const r = await lookupFirstOrder(slug, emailNow);
+      if (!stale) setFirstOrder({ email: emailNow, eligible: r.eligible });
+    }, 500);
+    return () => {
+      stale = true;
+      clearTimeout(t);
+    };
+  }, [emailNow, firstOrderBpsSetting, firstOrder?.email, slug]);
 
   // Day-menu mode: the cart grouped by the day each line goes out, and any line
   // that isn't offered on one of this customer's delivery days.
@@ -403,6 +429,7 @@ export function Storefront({
         setGiftInput("");
         setLoyalty(null);
         setApplyLoyalty(false);
+        setFirstOrder(null); // they have ordered now: ask again before showing it
         setReferralInput("");
       } else {
         setError(result.message);
@@ -922,6 +949,9 @@ export function Storefront({
                 {totals.subDiscountCents > 0 && (
                   <Line l={`Subscription −${subPercent}%`} v={`−${formatCents(totals.subDiscountCents)}`} green />
                 )}
+                {totals.firstOrderCents > 0 && (
+                  <Line l={`First order −${bpsLabel(firstOrderBpsSetting)}%`} v={`−${formatCents(totals.firstOrderCents)}`} green />
+                )}
                 {totals.couponCents > 0 && (
                   <Line l="Coupon" v={`−${formatCents(totals.couponCents)}`} green />
                 )}
@@ -932,6 +962,11 @@ export function Storefront({
                 {fulfillment === "delivery" && <Line l="Delivery" v={formatCents(totals.deliveryFeeCents)} />}
                 <Line l="Processing" v={formatCents(totals.processingFeeCents)} />
               </div>
+              {firstOrderBpsSetting > 0 && firstOrder?.email !== emailNow && (
+                <p className="text-[12px] mb-3" style={{ color: "var(--pine)" }}>
+                  New here? {bpsLabel(firstOrderBpsSetting)}% off your first order. It comes off by itself once you enter your email at checkout.
+                </p>
+              )}
               <div className="flex justify-between items-baseline mb-3">
                 <span className="text-[14px] font-semibold" style={{ color: "var(--ink)" }}>
                   Total

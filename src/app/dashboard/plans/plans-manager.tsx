@@ -3,14 +3,16 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Repeat, Pencil, Trash2, Check, Plus, X } from "lucide-react";
-import { formatCents } from "@/lib/money";
+import { formatCents, dollarsToCents } from "@/lib/money";
+import { discountedPerMealCents, bpsLabel } from "@/lib/discounts";
 import { savePlan, togglePlanActive, deletePlan } from "./actions";
 
 export type PlanRow = {
   id: string;
   name: string;
   mealsPerWeek: number;
-  perMealPriceCents: number;
+  perMealPriceCents: number; // what a subscriber pays per meal
+  listPerMealPriceCents: number; // the regular price the owner typed
   active: boolean;
   subscriberCount: number;
 };
@@ -18,7 +20,7 @@ export type PlanRow = {
 const card = { borderColor: "var(--line)", background: "var(--surface)", boxShadow: "0 1px 2px rgba(31,30,26,.03)" } as const;
 const input = { borderColor: "var(--line)", background: "var(--paper)", color: "var(--ink)" } as const;
 
-export function PlansManager({ plans }: { plans: PlanRow[] }) {
+export function PlansManager({ plans, planDiscountBps = 0 }: { plans: PlanRow[]; planDiscountBps?: number }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [toast, setToast] = useState<string | null>(null);
@@ -43,7 +45,7 @@ export function PlansManager({ plans }: { plans: PlanRow[] }) {
     setEditing(p);
     setName(p.name);
     setMeals(String(p.mealsPerWeek));
-    setPrice((p.perMealPriceCents / 100).toFixed(2));
+    setPrice((p.listPerMealPriceCents / 100).toFixed(2));
   };
 
   const submit = () =>
@@ -82,8 +84,11 @@ export function PlansManager({ plans }: { plans: PlanRow[] }) {
 
   const weekly = (p: { mealsPerWeek: number; perMealPriceCents: number }) =>
     formatCents(p.mealsPerWeek * p.perMealPriceCents);
-  const previewWeekly =
-    Number(meals) > 0 && Number(price) >= 0 ? formatCents(Math.round(Number(meals) * Number(price) * 100)) : null;
+  // The form takes the regular price; the weekly total is what subscribers pay
+  // after the kitchen's weekly plan discount (same math as the server).
+  const discountOn = planDiscountBps > 0;
+  const previewPerMeal = price !== "" && Number(price) >= 0 ? discountedPerMealCents(dollarsToCents(Number(price)), planDiscountBps) : null;
+  const previewWeekly = Number(meals) > 0 && previewPerMeal !== null ? formatCents(Number(meals) * previewPerMeal) : null;
 
   return (
     <div className="space-y-4">
@@ -128,7 +133,7 @@ export function PlansManager({ plans }: { plans: PlanRow[] }) {
             />
           </div>
           <div>
-            <label className="block text-[12.5px] font-medium mb-1.5" style={{ color: "var(--ink)" }}>Price per meal ($)</label>
+            <label className="block text-[12.5px] font-medium mb-1.5" style={{ color: "var(--ink)" }}>{discountOn ? "Regular price per meal ($)" : "Price per meal ($)"}</label>
             <input
               value={price}
               onChange={(e) => setPrice(e.target.value.replace(/[^0-9.]/g, ""))}
@@ -141,7 +146,12 @@ export function PlansManager({ plans }: { plans: PlanRow[] }) {
           <div className="flex items-end">
             <div className="text-[13px]" style={{ color: "var(--muted)" }}>
               {previewWeekly ? (
-                <>Weekly total <span className="font-semibold" style={{ color: "var(--ink)" }}>{previewWeekly}</span></>
+                <>
+                  Weekly total <span className="font-semibold" style={{ color: "var(--ink)" }}>{previewWeekly}</span>
+                  {discountOn && previewPerMeal !== null && (
+                    <span className="block text-[12px] mt-0.5">Subscribers pay {formatCents(previewPerMeal)} a meal after your {bpsLabel(planDiscountBps)}% weekly discount</span>
+                  )}
+                </>
               ) : (
                 "Weekly total shows here"
               )}
@@ -180,6 +190,9 @@ export function PlansManager({ plans }: { plans: PlanRow[] }) {
                   <div className="text-[15px] font-semibold" style={{ color: "var(--ink)" }}>{p.name}</div>
                   <div className="text-[12.5px] mt-0.5" style={{ color: "var(--muted)" }}>
                     {p.mealsPerWeek} meals/week · {formatCents(p.perMealPriceCents)}/meal
+                    {p.listPerMealPriceCents > p.perMealPriceCents && (
+                      <span> · regular {formatCents(p.listPerMealPriceCents)}, {bpsLabel(planDiscountBps)}% off</span>
+                    )}
                   </div>
                 </div>
                 <span

@@ -21,6 +21,8 @@ export type SettingsInitial = {
   isPro: boolean;
   tier: TierKey;
   subDiscount: number;
+  firstOrderDiscount: number;
+  planDiscount: number;
   taxRate: number;
   platformFee: number;
   deliveryFee: number;
@@ -322,6 +324,43 @@ export function SettingsForm({ initial }: { initial: SettingsInitial }) {
         </div>
       </Card>
 
+      {/* Automatic discounts */}
+      <Card>
+        <CardTitle
+          icon={<Percent size={15} />}
+          title="Automatic discounts"
+          note="No code needed · 0 turns one off"
+        />
+        <div className="grid sm:grid-cols-2 gap-4">
+          <Field label="First-order discount (%)" hint="Taken off a new customer's first order by itself. One-time order: off the food, before tax. Meal plan: off the first box only. A customer who has ordered before does not get it, and it does not add to a coupon code (the bigger of the two applies).">
+            <input
+              name="firstOrderDiscount"
+              type="number"
+              step="0.01"
+              min="0"
+              max="90"
+              defaultValue={initial.firstOrderDiscount}
+              className={INP}
+              style={inputStyle}
+            />
+            <ErrorText msg={errors.firstOrderDiscount} />
+          </Field>
+          <Field label="Weekly plan discount (%)" hint="Taken off the regular per-meal price of every meal plan, every week. Customers see the regular price crossed out beside what they pay. Changing it re-prices your plans for new sign-ups; current subscribers keep the price they joined at.">
+            <input
+              name="planDiscount"
+              type="number"
+              step="0.01"
+              min="0"
+              max="90"
+              defaultValue={initial.planDiscount}
+              className={INP}
+              style={inputStyle}
+            />
+            <ErrorText msg={errors.planDiscount} />
+          </Field>
+        </div>
+      </Card>
+
       {/* Pricing & fees */}
       <Card>
         <CardTitle
@@ -330,7 +369,7 @@ export function SettingsForm({ initial }: { initial: SettingsInitial }) {
           note="Stored as integer cents / basis points"
         />
         <div className="grid sm:grid-cols-3 gap-4">
-          <Field label="Subscription discount (%)" hint="The discount subscribers get vs. ordering one-off — applied to their subtotal before tax.">
+          <Field label="Subscription discount (%)" hint="For a cart order where the customer switches on Subscribe: taken off their subtotal before tax. Meal plans use the weekly plan discount above instead.">
             <input
               name="subDiscount"
               type="number"
